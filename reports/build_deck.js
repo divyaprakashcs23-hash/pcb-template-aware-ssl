@@ -7,7 +7,7 @@ const { applyTheme } = require(process.env.PPTX_SKILL + "/scripts/apply_theme.js
 
 const HERE = __dirname;
 const PROJ = path.resolve(HERE, "..");
-const OUT = path.join(PROJ, "reports", "DL_EL_Presentation.pptx");
+const OUT = process.env.DECK_OUT || path.join(PROJ, "reports", "DL_EL_Presentation.pptx");
 
 const stats = JSON.parse(fs.readFileSync(path.join(PROJ, "data/processed/stats.json"), "utf8"));
 
@@ -80,12 +80,57 @@ pres.defineSlideMaster({
 });
 
 // ---- helpers ----------------------------------------------------------------------------
+// ---- speaker notes: the reasoning behind every slide, keyed by slide title ---------------
+// Each entry is what to say when the slide is up: the mechanism, the number behind it,
+// and why the choice was made. Kept at the same technical level as the slides.
+const NOTES = {
+  "Agenda": "Seven parts. The deck answers two research questions: does unlabelled pretraining cut the labels a detector needs, and does the template make that pretraining better. Parts 3 and 4 explain every mechanism; part 6 tests each hypothesis against numbers from one finished run.",
+  "Problem: PCB inspection needs labels factories lack": "AOI lines photograph every board and already store a defect-free template per design, so unlabelled images and templates are free. Bounding-box labels are not: defects are about 35 px on a 640 px board, need trained inspectors, and must be redone per design. Two questions follow: can unlabelled patches do most of the learning (RQ1), and can the template be used inside pretraining without labels (RQ2).",
+  "Research questions and objectives": "RQ1 is a label-efficiency question: detection mAP at 10 and 25 percent of the labels against random and ImageNet starts. RQ2 is a representation question: does routing the template as positive or hard negative give better frozen features than plain SimCLR. The objectives list the artefacts that make both answers reproducible: official test split, stratified validation, nested fraction sampler, 79k unlabelled patches with a label-free state, three pretrained encoders, identical Stage A and B protocol.",
+  "Dataset: DeepPCB (Tang et al., 2019)": "1,500 aligned pairs, 640 x 640, binarised (every pixel is 0 or 255). Each pair is a tested image plus a pixel-aligned template of the same spot on a good board. Six classes: open (track broken), short (two tracks bridged), mousebite (bite out of a track edge), spur (spike out of a track), copper (extra blob), pin-hole (hole inside a track). 11 design groups. The official 500-image test set includes 332 images from 4 groups never used in training; that unseen-design subset measures generalisation to new board layouts.",
+  "Splits and class balance": "Trainval (1,000) becomes 900 train and 100 validation, stratified by group so every design appears in both. Validation only selects checkpoints; test is evaluated once. Background patches are added at 2 per defect because real boards are mostly blank and the classifier must learn 'nothing here' without the six defect classes being swamped. Label fractions are per image (that is where labelling cost sits), nested (10 percent is inside 25 percent, so moving between fractions only adds data) and group-stratified (a 2 percent sample cannot land on one design). Imbalance: 2:1 ratio, inverse square-root class weights (gentler than inverse frequency, so rare classes are not over-boosted), and macro F1 so background cannot dominate the score.",
+  "Patches: what the encoder actually sees": "A patch is a 64 x 64 crop of a 640 x 640 board. Why patches: a 35 px defect is under 1 percent of the board and vanishes on a whole-image view, but fills a 64 px crop; and 512 patches fit one batch on 8 GB, which contrastive learning needs. Two sets are built. Set 1 is unlabelled SSL triples: tested crop, template crop at the same location, and the difference state of that window. 73,098 come from a 64 px grid with a random offset per board (so the same track positions are not always cut the same way) and 6,197 are centred on strict-difference components with an 8 px jitter (so defect-like regions are over-sampled without labels and the defect is not always dead centre). Set 2 is labelled: one crop per annotated box, enlarged to 1.2 x the longer side when the box exceeds 64 px then resized, plus random background crops that clear every box by 4 px, labelled 0. Stage B does not use patches: the encoder trained on 64 px crops is loaded into the detector backbone and run on full boards, which works because convolutions are size-agnostic.",
+  "Label-free signal: the template difference map": "Threshold at 127 (midpoint of an already binarised image; any cut from about 50 to 200 gives the same mask), XOR the two masks (1 where tested and template disagree), then morphological opening to remove thin alignment outlines. 3 x 3 opening gives the loose map: 99.7 percent of annotated boxes touched, but 3 px misalignment survives. 5 x 5 gives the strict map: 80.2 percent recall, hairline defects lost, but survivors are near-certain. Patch states: strict has at least 10 px in the window, differs; else loose has at least 10 px, ambiguous; else clean. Ten pixels of 4,096 is a floor against stray pixels. 78 percent of patches are clean, 16 percent differ, 6 percent ambiguous. No annotation is used anywhere in this computation; the recall numbers only check it afterwards.",
+  "Morphological opening: cleaning the difference map": "Walk the three grids left to right. XOR output contains two kinds of white regions: 1 to 2 px lines along every track edge from imperfect alignment, and solid blobs where copper is genuinely added or missing. Erosion with a k x k kernel keeps a pixel only if the whole kernel around it is white, so anything thinner than k disappears and everything else shrinks by (k-1)/2 per side. Dilation turns a pixel white if any kernel pixel is white, growing survivors back by the same amount. Opening is erosion followed by dilation: thin regions have nothing left to regrow, thick regions return to their original shape. Two kernels because one is too trusting (3 x 3 keeps 3 px misalignment) and one too strict (5 x 5 drops hairline shorts); together they give a 'probably' and a 'definitely', which is what the three patch states need.",
+  "End-to-end process": "Six steps. Read the 'labels used' row: none until Stage A, then only the chosen fraction, then test once. The kNN monitor in pretraining reads labels only to print a number; no gradient touches them. Four initialisations go through byte-identical Stage A and B code: random, ImageNet, plain SimCLR, template-aware SimCLR. Only the starting weights differ, so any gap is attributable to pretraining. The grid skips any run whose metrics.json exists, so it is restartable.",
+  "Concept: contrastive pretraining with SimCLR": "Two random augmentations of one patch are a positive pair; the other 2N-2 views in the batch are negatives. NT-Xent is a softmax over cosine similarities divided by tau, with the partner as the correct class. The only information that survives crop, rotation, blur and noise is the track geometry and any defect, so that is what the encoder learns to keep. Projector 512-512-128 absorbs the loss-specific distortion and is discarded; the encoder underneath is reused. Temperature 0.2: small enough that the hardest negatives dominate the gradient, large enough to stay stable. Batch 512 because negatives come from the batch and that is the 8 GB limit. 60 epochs is about 9,000 steps; kNN flattened near epoch 40. AdamW 1e-3, weight decay 1e-4, 5 warmup epochs then cosine to zero. Augmentation is PCB-specific: all 8 dihedral transforms (a defect is orientation-invariant), crop scale 0.35 to 1 so the defect is likely still in view, contrast 0.4, brightness 0.2, blur and noise half the time, no colour jitter because the image has no colour, reflection padding so crops have no black borders to latch on to.",
+  "Novelty: template-aware SimCLR": "Plain SimCLR discards the template. The naive alternative uses it as a positive for every patch; for a defective patch that pulls 'with defect' and 'without defect' together and the encoder becomes defect-blind. The fix is to route by the label-free state. Clean: the template crop is view 2 with probability 0.5; it is a true positive carrying real capture variation that augmentation cannot invent. 0.5 keeps both the template signal and the plain two-augmentation signal. Differs: both views come from the tested crop and the template crop is appended as a hard negative for that anchor; the only difference between them is the defect, so the encoder must encode it. hard_weight stays 1 because the logged hard gap grew from 0.14 to 0.52 unaided. Ambiguous: plain SimCLR, because edge noise used as a hard negative would teach the encoder that misalignment is a defect. Two sentences for 'SSL already exists': unlike Robinson et al., the hard negative is a real counterfactual image, not a mined one; unlike the DeepPCB paper, the template is a pretraining signal only, and the deployed detector takes a single image.",
+  "Pretraining choices and why": "Every row is a choice an examiner can ask about. Encoder and input rows keep all four arms comparable. Projector, temperature and batch are the standard SimCLR levers. p_template 0.5 and hard_weight 1 are the two template-aware knobs; neither was tuned beyond the default. Augmentation ranges reflect binarised, orientation-invariant imagery. The kNN monitor is the only place labels appear during pretraining, and only to log a number. fp16 and channels-last are what make batch 512 feasible on a laptop GPU.",
+  "Stage A classification and Stage B detection": "Stage A: encoder plus one linear layer, 7 classes. Fixed 1,500 steps regardless of fraction, otherwise the 2 percent arm would get fewer updates and the effect of labels would be confounded with the effect of training length. Batch 256 and AdamW 5e-4 because each step now carries a label and the weights only need nudging; weight decay 0.05 regularises against memorising 20 boards. Light augmentation. Selection on validation macro F1, test once. The linear probe freezes the encoder and trains only the head: the standard measure of representation quality. Three seeds give a range. Stage B: Faster R-CNN with the same ResNet-18 loaded into the FPN backbone. Anchors 16 to 256 because defects are 35 px typical and 68 px at the 95th percentile; the torchvision default 32 to 512 wastes the top scale and lacks the bottom one. BatchNorm trainable for every arm, otherwise a random backbone cannot train. SGD 0.01 with momentum, 300 warmup, cosine, gradient clip 10, batch 8 (the 640 px limit on 8 GB), dihedral augmentation on whole boards because it is the only augmentation exact for boxes.",
+  "Faster R-CNN in this project and the Stage A/B choices": "Top row is the detector. The board goes through the ResNet-18 body, whose weights are the pretrained encoder; FPN merges layer outputs into a pyramid so a 16 px and a 256 px object both have a level at the right resolution; the RPN scores anchors on every level and proposes boxes; the RoI head classifies each proposal into 7 classes and regresses its box; NMS keeps up to 100. The table underneath is the reason behind each training setting, Stage A on the left, Stage B on the right.",
+  "Experimental protocol and fairness": "The key row is Fairness. Same architecture, normalisation, augmentation, schedule and seeds for every initialisation; only the starting weights change. Validation is the only thing that selects a checkpoint; test is read once. Stage B has one seed, which the conclusions slide states as a limitation, so detection gaps under about one point are treated as noise.",
+  "How to read the metrics": "IoU is intersection over union of a predicted and a true box. A prediction is a true positive at IoU 0.5 or above for the main metric. Per class, predictions are ranked by score, cumulative precision and recall are computed, and AP is the VOC all-point interpolated area under that curve; mAP averages the six classes. mAP@0.5:0.95 averages AP over ten IoU thresholds and rewards tight boxes. The DeepPCB paper counts IoU 0.33 and reports F-score at the best threshold, reproduced for comparability. Macro F1 is the mean of per-class F1, so background cannot dominate. Linear probe measures the frozen representation; fine-tuning measures what the representation becomes after supervised repair; the kNN monitor is the cheapest proxy and runs during pretraining.",
+  "Tools, libraries and hardware": "Stack choices follow from an 8 GB laptop GPU on Windows. Augmentation runs on the GPU in batch with per-sample random parameters because DataLoader workers are slow on Windows. The whole dataset sits on the GPU as uint8 (about 400 MB for every board) so there is no loading at all. SciPy does the opening and connected components. Every arm shares one normalisation.",
+  "Deep Learning concepts applied (course coverage)": "Mapping from syllabus unit to the file where it is implemented. Useful when asked where a given concept is exercised.",
+  "Experiment grid: every stage has finished": "Every value on the result slides is read at build time from reports/figures/*.csv and runs/pretrain/*/pretrain.json, written by scripts/make_report.py. Nothing is typed in by hand. Three encoders, 60 fine-tune runs, 60 linear probes, 12 detectors, about 9.4 GPU hours.",
+  "Pretraining results: loss and kNN monitor": "kNN: embed a 20,000-patch labelled bank and the validation patches with the frozen encoder, let the 20 nearest bank patches vote weighted by similarity. Template-aware reaches 0.935 against 0.924 and leads from epoch 20, so the template signal speeds learning of defect-relevant features. The hard gap rises from 0.137 to 0.521: a defective patch is pushed away from its own clean template. Naive template-positive stalls at 0.775. Loss values are not comparable across objectives because the template-aware denominator has extra terms.",
+  "Stage A: fine-tuned patch classification": "At 2 percent (20 boards) ours is 0.914, level with ImageNet, above SimCLR 0.905 and random 0.881; naive is worst at 0.858. From 10 percent all arms sit within 1.5 points. Full fine-tuning repairs a weak start given a few hundred patches, so it hides representation differences; the linear probe on the next slide removes that repair.",
+  "Linear probe: quality of the frozen features": "The cleanest test of RQ2. Frozen template-aware features: 0.818 from 20 boards, 0.938 from 900, ahead of plain SimCLR at every fraction with the largest margin where labels are scarcest. ImageNet at 0.764 with all labels is below a random encoder at 0.790: natural-image features transfer badly to binarised copper. PCB-specific pretraining is what closes the domain gap, the strongest evidence for RQ1.",
+  "Stage B headline: detection mAP@0.5 vs label fraction": "At 10 percent (92 boards) ours reaches 0.939, +2.8 over ImageNet, +4.5 over random. At 25 percent (0.960) it beats random trained on all 900 boards (0.956). At 100 percent ImageNet edges ahead 0.973 to 0.971: the gain is label efficiency, not a higher ceiling. mAP@0.5:0.95 shows no gain over SimCLR, so defects are found better but not localised more tightly. One seed, so gaps under about one point are noise.",
+  "Analysis: unseen designs, hardest class, ablation": "Unseen designs: random and ImageNet drop 1.7 and 2.6 points, both PCB-pretrained encoders drop nothing, because pretraining saw unlabelled patches from every group. Short is the hardest class (thin bridge between tracks): AP 0.635 random, 0.800 ours at 10 percent; pretraining helps most where the task is hardest. Ablation: naive template positives are worst on every metric, so the gain comes from routing by the difference map, not from using templates at all.",
+  "Interpretability: Grad-CAM and t-SNE": "t-SNE projects 512-d frozen features to 2-D: SimCLR and template-aware form one cluster per defect class, ImageNet and random mix classes into one cloud. Grad-CAM back-propagates the class score to a conv layer, weights each channel by its mean gradient, sums, applies ReLU and upsamples. Layer3 because layer4 is 2 x 2 on a 64 px patch, too coarse; layer3 is 4 x 4. Pretrained encoders attend to the defect; the random-init classifier attends everywhere and mislabels a short as an open.",
+  "Qualitative detections and the Gradio demo": "Red boxes are detections at score 0.5 or above, blue are ground truth; centre and right are unseen designs. The demo loads the best detector in runs/det and the Stage A classifier; tab 1 runs the detector on a full board and shows the difference map if a template is given, tab 2 classifies a 64 px patch and overlays Grad-CAM.",
+  "Conclusions: hypotheses against the evidence": "H1 confirmed in all three evaluations. H2 confirmed for the representation (kNN, linear probe, no seen-unseen gap), within seed noise after full fine-tuning, no gain in tight-box mAP. H3 confirmed: the naive variant is worst everywhere. Limitations to state before being asked: one seed and one backbone in Stage B; DeepPCB is already binarised and aligned so a real line needs registration first; ImageNet still wins with every label available.",
+  "Literature review: papers this work builds on": "What is borrowed: SimCLR objective, hard-negative idea from Robinson et al., Faster R-CNN and FPN, ResNet-18, Grad-CAM, DeepPCB protocol, TDD-Net small anchors. What differs: the hard negative here is a real counterfactual image (same board, same spot, no defect), not a negative mined from the batch; and the template is used only as a pretraining signal, whereas the DeepPCB paper feeds it to the detector at inference.",
+  "References: dataset, software and sources": "Dataset licence is research use only. Reproduction order: prepare_data.py, run_experiments.py, make_report.py.",
+};
+
 let sec = "";
 function slide(master, title, sectionTitle) {
   if (sectionTitle && sectionTitle !== sec) { sec = sectionTitle; pres.addSection({ title: sec }); }
   const s = pres.addSlide({ masterName: master, sectionTitle: sec });
   if (title) s.addText(title, { placeholder: "title" });
+  if (title && NOTES[title]) s.addNotes(NOTES[title]);
   return s;
+}
+// pixel grid for the opening explainer: cells is an array of strings, '1' = white (difference) pixel
+function pixelGrid(s, x, y, cell, rows, label) {
+  const nr = rows.length, nc = rows[0].length;
+  s.addShape(pres.ShapeType.rect, { x, y, w: nc * cell, h: nr * cell, fill: { color: H.dk2 }, line: { color: H.dk2 } });
+  rows.forEach((r, i) => [...r].forEach((c, j) => {
+    if (c === "1") s.addShape(pres.ShapeType.rect, { x: x + j * cell, y: y + i * cell, w: cell, h: cell, fill: { color: H.lt1 }, line: { color: H.dk2, width: 0.5 } });
+  }));
+  s.addText(label, { x, y: y + nr * cell + 0.05, w: nc * cell, h: 0.3, fontSize: 9.5, bold: true, color: C.text2, align: "center", isTextBox: true, margin: 0 });
 }
 function bullets(s, items, o) {
   const arr = items.map((t, i) => {
@@ -267,6 +312,50 @@ const fmt = n => n.toLocaleString("en-IN");
 }
 
 // =========================================================================================
+// 6b. PATCHES
+// =========================================================================================
+{
+  const s = slide("CONTENT", "Patches: what the encoder actually sees");
+  // board diagram: 10 x 10 grid of 64 px cells, drawn at 0.3" per cell
+  const bx = 0.5, by = 1.15, cell = 0.3, n = 10;
+  s.addShape(pres.ShapeType.rect, { x: bx, y: by, w: n * cell, h: n * cell, fill: { color: C.background2 }, line: { color: C.accent4, width: 1 }, objectName: "640 x 640 board" });
+  for (let i = 1; i < n; i++) {
+    s.addShape(pres.ShapeType.line, { x: bx + i * cell, y: by, w: 0, h: n * cell, line: { color: H.accent4, width: 0.5 } });
+    s.addShape(pres.ShapeType.line, { x: bx, y: by + i * cell, w: n * cell, h: 0, line: { color: H.accent4, width: 0.5 } });
+  }
+  // a few copper tracks for context
+  [[0.2, 1.1, 2.6, 0.12], [0.2, 2.1, 2.6, 0.12], [1.4, 0.2, 0.12, 2.7]].forEach(([ox, oy, w, h]) =>
+    s.addShape(pres.ShapeType.rect, { x: bx + ox, y: by + oy, w, h, fill: { color: H.accent6 }, line: { color: H.accent6 } }));
+  // grid patches (sampled cells)
+  [[1, 2], [4, 6], [7, 1], [2, 8]].forEach(([c, r]) =>
+    s.addShape(pres.ShapeType.rect, { x: bx + c * cell, y: by + r * cell, w: cell, h: cell, fill: { color: H.accent3, transparency: 35 }, line: { color: H.accent3, width: 1 } }));
+  // difference component plus a crop centred on it (off-grid)
+  s.addShape(pres.ShapeType.ellipse, { x: bx + 1.62, y: by + 1.03, w: 0.16, h: 0.26, fill: { color: H.accent2 }, line: { color: H.accent2 } });
+  s.addShape(pres.ShapeType.rect, { x: bx + 1.55, y: by + 1.0, w: cell, h: cell, fill: { color: H.accent2, transparency: 70 }, line: { color: H.accent2, width: 1.5 } });
+  s.addText("640 x 640 board, 64 x 64 cells (one cell = one grid patch; grid offset is random per board). Green: dense grid crops. Orange: a crop centred on a strict-difference component, jittered up to 8 px, so defects are over-sampled without labels.",
+    { x: 0.5, y: 4.2, w: 3.2, h: 0.9, fontSize: 9.5, italic: true, color: C.accent6, isTextBox: true, margin: 0, valign: "top" });
+
+  card(s, 3.9, 1.15, 2.75, 2.1, "Set 1: unlabelled SSL triples", null, { headSize: 12 });
+  bullets(s, [
+    fmt(stats.ssl_patches) + " = " + fmt(stats.ssl_grid_patches) + " grid + " + fmt(stats.ssl_diff_guided_patches) + " difference-guided.",
+    "Each entry: tested crop, template crop at the same location, difference state (clean / differs / ambiguous).",
+    "No annotation used. Cached as uint8 and kept on the GPU.",
+  ], { x: 4.0, y: 1.55, w: 2.55, h: 1.65, fontSize: 9.5 });
+  card(s, 6.75, 1.15, 2.75, 2.1, "Set 2: labelled 7-class patches", null, { headSize: 12 });
+  bullets(s, [
+    "One crop per annotated box, centred on it; boxes over 64 px are cropped at 1.2 x the longer side, then resized to 64.",
+    "Background: 2 random crops per defect that clear every box by 4 px, label 0.",
+    "Built separately for train, val and test.",
+  ], { x: 6.85, y: 1.55, w: 2.55, h: 1.65, fontSize: 9.5 });
+  card(s, 3.9, 3.4, 5.6, 1.7, "Why 64 px patches, and why Stage B does not use them", null, { headSize: 12 });
+  bullets(s, [
+    "Median defect box 35 x 33 px, 95th percentile 68 px: a 64 px crop holds the defect plus context. On a 640 px board the same defect is under 1% of the pixels.",
+    "512 patches of 64 x 64 fit one fp16 batch on 8 GB, which the contrastive loss needs for negatives.",
+    "Faster R-CNN takes whole boards. Convolutions are size-agnostic, so the encoder trained on patches is loaded into the backbone unchanged.",
+  ], { x: 4.0, y: 3.8, w: 5.4, h: 1.3, fontSize: 9.5 });
+}
+
+// =========================================================================================
 // 7. LABEL-FREE DIFFERENCE MAP
 // =========================================================================================
 {
@@ -288,6 +377,34 @@ const fmt = n => n.toLocaleString("en-IN");
   stat(s, 8.0, 1.15, 1.6, (stats.label_free_difference_recall_train.loose_recall * 100).toFixed(1) + "%", "of annotated train boxes touched by the loose map", { size: 26 });
   stat(s, 8.0, 2.35, 1.6, (stats.label_free_difference_recall_train.strict_recall * 100).toFixed(1) + "%", "touched by the strict map", { size: 26, color: C.accent3 });
   card(s, 5.6, 3.55, 3.9, 1.5, "Why this matters", "The difference map is computed from pixels alone, so pretraining never sees a label. It is high recall, not perfect: alignment noise creates false differences, which is exactly why the ambiguous state exists and why we test the idea instead of assuming it.", { bodySize: 11 });
+}
+
+// =========================================================================================
+// 7b. MORPHOLOGICAL OPENING
+// =========================================================================================
+{
+  const s = slide("CONTENT", "Morphological opening: cleaning the difference map");
+  const cell = 0.17, gy = 1.2;
+  const xor = ["..........", ".11111111.", "..........", "..11111...", "..11111...", "..11111...", ".........."];
+  const ero = ["..........", "..........", "..........", "..........", "...111....", "..........", ".........."];
+  const dil = ["..........", "..........", "..........", "..11111...", "..11111...", "..11111...", ".........."];
+  const gw = 10 * cell;
+  pixelGrid(s, 0.5, gy, cell, xor, "1. XOR of the two masks");
+  s.addShape(pres.ShapeType.rightArrow, { x: 0.5 + gw + 0.08, y: gy + 0.5, w: 0.34, h: 0.2, fill: { color: H.accent5 }, line: { color: H.accent5 } });
+  pixelGrid(s, 0.5 + gw + 0.5, gy, cell, ero, "2. after 3 x 3 erosion");
+  s.addShape(pres.ShapeType.rightArrow, { x: 0.5 + 2 * gw + 0.58, y: gy + 0.5, w: 0.34, h: 0.2, fill: { color: H.accent5 }, line: { color: H.accent5 } });
+  pixelGrid(s, 0.5 + 2 * gw + 1.0, gy, cell, dil, "3. after dilation = opening");
+  s.addText("Top row: a 1 px line along a track edge (alignment noise). Lower block: a 5 x 3 px blob (real added copper). Erosion keeps a pixel only if its whole 3 x 3 neighbourhood is white, so the line dies and the blob shrinks by 1 px per side. Dilation regrows every survivor by 1 px: the blob returns to 5 x 3, the line has nothing left to regrow.",
+    { x: 0.5, y: 2.75, w: 6.1, h: 0.85, fontSize: 10, color: C.text1, isTextBox: true, margin: 0, valign: "top" });
+  bullets(s, [
+    "Threshold 127: the midpoint of an already binarised image; any cut from about 50 to 200 yields the same mask.",
+    "XOR = 1 where tested and template disagree, i.e. copper added or missing. Subtraction would need a second threshold.",
+    "Opening with a k x k kernel deletes every white region thinner than k px and leaves thicker regions unchanged.",
+  ], { x: 0.5, y: 3.65, w: 6.1, h: 1.45, fontSize: 10 });
+
+  card(s, 6.8, 1.15, 2.7, 1.15, "3 x 3: loose map", "Removes 1 to 2 px outlines. Keeps every defect at least 3 px thick: " + (stats.label_free_difference_recall_train.loose_recall * 100).toFixed(1) + "% of annotated boxes touched. A 3 px misalignment still survives.", { bodySize: 9.5, headSize: 12, headColor: C.accent3 });
+  card(s, 6.8, 2.4, 2.7, 1.15, "5 x 5: strict map", "Removes anything thinner than 5 px. Hairline shorts are lost (" + (stats.label_free_difference_recall_train.strict_recall * 100).toFixed(1) + "% recall) but survivors are near-certain defects.", { bodySize: 9.5, headSize: 12 });
+  card(s, 6.8, 3.65, 2.7, 1.45, "Patch state rule (64 x 64 window)", "strict pixels >= 10: differs\nelse loose pixels >= 10: ambiguous\nelse: clean\n10 of 4,096 px is a floor against stray pixels.", { bodySize: 9.5, headSize: 12, headColor: C.accent6 });
 }
 
 // =========================================================================================
@@ -380,6 +497,31 @@ const fmt = n => n.toLocaleString("en-IN");
 }
 
 // =========================================================================================
+// 10b. PRETRAINING CHOICES
+// =========================================================================================
+{
+  const s = slide("CONTENT", "Pretraining choices and why");
+  const hd = t => ({ text: t, options: { bold: true, color: H.lt1, fill: { color: H.dk2 } } });
+  const rows = [
+    [hd("Choice"), hd("Setting"), hd("Reason")],
+    ["Encoder", "ResNet-18, torchvision, fc removed", "Smallest ResNet with ImageNet weights; one weight set fits both the classifier and the detector backbone."],
+    ["Input", "grey x 3 channels, ImageNet mean/std", "Keeps the ImageNet arm usable; every arm shares one normalisation, so input is not a hidden variable."],
+    ["Projector", "MLP 512-512-128, discarded after", "Absorbs the distortion the contrastive loss imposes on its output layer; the encoder stays general."],
+    ["Temperature", "tau = 0.2", "Sharpens the softmax so confusable negatives dominate; smaller is unstable, larger flattens the loss."],
+    ["Batch", "512", "Negatives come from the batch, so larger is better; 512 x 64 x 64 in fp16 is the 8 GB limit."],
+    ["Length", "60 epochs, about 9,000 steps", "kNN monitor flattens near epoch 40; 60 leaves margin."],
+    ["Optimiser", "AdamW 1e-3, weight decay 1e-4", "Standard Adam rate for a projector-headed network; small decay bounds the weights."],
+    ["Schedule", "5 warm-up epochs, then cosine to 0", "Warm-up protects random weights from large early steps; cosine lets the final weights settle."],
+    ["p_template", "0.5 on clean patches", "Keeps both the template view and the plain two-augmentation view in the signal."],
+    ["hard_weight", "1.0", "No up-weighting needed: the hard gap grew from 0.14 to 0.52 unaided."],
+    ["Augmentation", "crop 0.35 to 1, 8 dihedral, contrast 0.4, brightness 0.2, blur/noise p 0.5", "Orientation-invariant defects; crops keep a third of the patch; no colour jitter; reflection padding."],
+    ["Monitor", "weighted kNN, k = 20, every 10 epochs", "The only use of labels in pretraining, and only to print a number."],
+    ["Precision", "fp16 autocast, GradScaler, channels-last", "About 2x throughput and half the memory; the scaler stops small gradients underflowing."],
+  ];
+  s.addTable(rows, { x: 0.5, y: 1.1, w: 9.0, colW: [1.1, 2.6, 5.3], fontSize: 8.5, color: C.text1, border: { type: "solid", color: "DDE6E1", pt: 0.5 }, rowH: 0.26, valign: "middle", margin: 0.03 });
+}
+
+// =========================================================================================
 // 11. STAGE A AND STAGE B
 // =========================================================================================
 {
@@ -406,6 +548,49 @@ const fmt = n => n.toLocaleString("en-IN");
 }
 
 // =========================================================================================
+// 11b. FASTER R-CNN AND STAGE CHOICES
+// =========================================================================================
+{
+  const s = slide("CONTENT", "Faster R-CNN in this project and the Stage A/B choices");
+  const steps = [
+    ["640 x 640 board", "grey x 3, ImageNet norm", C.accent6],
+    ["ResNet-18 body", "pretrained encoder weights loaded here", C.accent1],
+    ["FPN", "levels P2 to P6, one scale per level", C.accent1],
+    ["RPN", "anchors 16, 32, 64, 128, 256 px x 3 ratios; proposes boxes", C.accent2],
+    ["RoI head", "7-way class + box regression per proposal", C.accent2],
+    ["Output", "NMS, up to 100 boxes with scores", C.accent3],
+  ];
+  const w = 1.42, gap = 0.1, y = 1.15, h = 1.05;
+  steps.forEach(([hd, b, col], i) => {
+    const x = 0.5 + i * (w + gap);
+    s.addShape(pres.ShapeType.roundRect, { x, y, w, h, fill: { color: col }, line: { color: col }, rectRadius: 0.06, objectName: "det " + hd });
+    s.addText(hd, { x: x + 0.08, y: y + 0.08, w: w - 0.16, h: 0.3, fontSize: 11, bold: true, color: C.background1, isTextBox: true, margin: 0 });
+    s.addText(b, { x: x + 0.08, y: y + 0.4, w: w - 0.16, h: h - 0.45, fontSize: 8.5, color: C.background1, isTextBox: true, margin: 0, valign: "top" });
+    if (i < steps.length - 1) s.addShape(pres.ShapeType.rightArrow, { x: x + w - 0.02, y: y + h / 2 - 0.1, w: gap + 0.04, h: 0.2, fill: { color: H.accent5 }, line: { color: H.accent5 } });
+  });
+  const hd = t => ({ text: t, options: { bold: true, color: H.lt1, fill: { color: H.dk2 } } });
+  const rowsA = [
+    [hd("Stage A setting"), hd("Reason")],
+    ["1500 steps at every fraction", "Fixed epochs would give the 2% arm fewer updates and confound labels with training length."],
+    ["batch 256, AdamW 5e-4, wd 0.05", "Labelled steps are informative; weights only need nudging; decay guards against memorising 20 boards."],
+    ["light augmentation", "Real image lightly perturbed, not a contrastive puzzle."],
+    ["linear probe variant", "Frozen encoder plus one linear layer: the direct measure of representation quality."],
+    ["3 seeds, selection on val macro F1", "A range instead of one number; test is read once."],
+  ];
+  const rowsB = [
+    [hd("Stage B setting"), hd("Reason")],
+    ["anchors 16 to 256 px", "Median box 35 px, 95th pct 68 px; the default 32 to 512 lacks the small scale and wastes the large one."],
+    ["trainable BatchNorm", "torchvision freezes BN; a random backbone then cannot train, so BN is trainable for every arm."],
+    ["SGD 0.01, momentum, 300 warm-up, cosine", "Standard Faster R-CNN recipe; gradient clip 10 absorbs early proposal spikes."],
+    ["batch 8, 2500 iterations", "8 full boards is the 8 GB limit; val mAP flattens well before 2500."],
+    ["dihedral on whole boards", "Rotations and flips are the only augmentations exact for boxes."],
+  ];
+  const tOpt = x => ({ x, y: 2.4, w: 4.4, colW: [1.7, 2.7], fontSize: 8.5, color: C.text1, border: { type: "solid", color: "DDE6E1", pt: 0.5 }, rowH: 0.42, valign: "middle", margin: 0.04 });
+  s.addTable(rowsA, tOpt(0.5));
+  s.addTable(rowsB, tOpt(5.1));
+}
+
+// =========================================================================================
 // 12. PROTOCOL
 // =========================================================================================
 {
@@ -424,6 +609,43 @@ const fmt = n => n.toLocaleString("en-IN");
     ["Metrics", "Macro F1, per-class F1, confusion matrix; VOC AP, mAP@0.5, mAP@0.5:0.95, DeepPCB F-score at IoU 0.33."],
   ];
   s.addTable(rows, { x: 0.5, y: 1.1, w: 9.0, colW: [1.6, 7.4], fontSize: 10.5, color: C.text1, border: { type: "solid", color: "DDE6E1", pt: 0.5 }, rowH: 0.36, valign: "middle", margin: 0.05 });
+}
+
+// =========================================================================================
+// 12b. METRICS
+// =========================================================================================
+{
+  const s = slide("CONTENT", "How to read the metrics");
+  // IoU diagram
+  card(s, 0.5, 1.15, 2.9, 3.95, "IoU and the detection thresholds", null, { headSize: 12 });
+  s.addShape(pres.ShapeType.rect, { x: 0.8, y: 1.7, w: 1.2, h: 0.9, fill: { color: H.accent4, transparency: 40 }, line: { color: H.accent3, width: 1.5 } });
+  s.addShape(pres.ShapeType.rect, { x: 1.3, y: 2.05, w: 1.2, h: 0.9, fill: { color: H.accent5, transparency: 40 }, line: { color: H.accent2, width: 1.5 } });
+  s.addText("ground truth", { x: 0.8, y: 1.45, w: 1.2, h: 0.25, fontSize: 8.5, color: C.accent3, bold: true, isTextBox: true, margin: 0 });
+  s.addText("prediction", { x: 1.6, y: 2.95, w: 1.2, h: 0.25, fontSize: 8.5, color: C.accent2, bold: true, isTextBox: true, margin: 0, align: "right" });
+  bullets(s, [
+    "IoU = overlap area / union area of the two boxes.",
+    "mAP@0.5: a prediction is correct at IoU >= 0.5. The main metric.",
+    "mAP@0.5:0.95: AP averaged over IoU 0.5, 0.55, ..., 0.95. Rewards tight boxes.",
+    "DeepPCB protocol: IoU >= 0.33, F-score at the best score threshold, as in the dataset paper.",
+  ], { x: 0.65, y: 3.3, w: 2.6, h: 1.8, fontSize: 9.5 });
+
+  card(s, 3.55, 1.15, 2.9, 3.95, "From matches to AP and mAP", null, { headSize: 12 });
+  bullets(s, [
+    "Per class, sort predictions by score. Walk down the list: each is a true positive if it matches an unused ground-truth box at the IoU threshold, else a false positive.",
+    "Cumulative precision and recall give a precision-recall curve.",
+    "AP = VOC all-point interpolated area under that curve (precision made monotone from the right).",
+    "mAP = mean AP over the six defect classes. Background is not a class here.",
+    "F-score at best threshold: scan score thresholds, report the highest F1 with its precision and recall.",
+  ], { x: 3.7, y: 1.6, w: 2.6, h: 3.4, fontSize: 9.5 });
+
+  card(s, 6.6, 1.15, 2.9, 3.95, "Classification and representation", null, { headSize: 12 });
+  bullets(s, [
+    "Macro F1 = mean of the seven per-class F1 scores, so the 12k background patches cannot dominate.",
+    "Defect macro F1: the same over the six defect classes only.",
+    "Linear probe: encoder frozen, one linear layer trained. Measures the representation itself.",
+    "Fine-tune: whole network trained. Measures what the representation becomes after supervised repair, which hides start-point differences once labels are plentiful.",
+    "kNN monitor: nearest-neighbour vote on frozen features, the cheapest proxy, used during pretraining.",
+  ], { x: 6.75, y: 1.6, w: 2.6, h: 3.4, fontSize: 9.5 });
 }
 
 // =========================================================================================
@@ -567,7 +789,6 @@ const nRuns = { ft: clsFT.length, lp: clsLP.length, det: det.length };
   });
   card(s, 0.5, 4.9, 9.0, 0.3, "", null);
   s.addText("Total measured GPU time about " + gpuH.toFixed(1) + " h on one RTX 4060 (8 GB). All numbers that follow are from this run on the official 500-image DeepPCB test split; the earlier smoke run is not used anywhere.", { x: 0.65, y: 4.9, w: 8.7, h: 0.3, fontSize: 9.5, color: C.text1, isTextBox: true, margin: 0, valign: "middle" });
-  s.addNotes("Every value on the result slides is read at build time from reports/figures/*.csv and runs/pretrain/*/pretrain.json, written by scripts/make_report.py. Nothing is typed in by hand.");
 }
 
 // =========================================================================================
