@@ -11,3 +11,5 @@ runs/**/*.pt
 runs/**/*.pth
 *.npz
 ~$*.docx
+# generated submission bundle (rebuilt from reports/)
+deliverables/

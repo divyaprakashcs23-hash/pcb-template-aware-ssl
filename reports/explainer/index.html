@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCB Defect Detection Explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a patient study guide for a viva; clear, exact, every number from the project's own runs.
+IDEA: an inspection report printed on a circuit board: green solder mask, copper traces, white silkscreen labels.
+PICTURE: tested patch, defect-free template and their difference map, with the defect routed to "hard negative".
+COLOUR and TYPE: board green dominant, copper accent, white silkscreen; Barlow Condensed titles, Barlow body, JetBrains Mono for formulas.
+LAYOUT: green hero band, sticky section links, one long column of numbered chapters, figures full width inside cards.
+*/
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a1c15);--ink:light-dark(#11241b,#e6eee8);--muted:light-dark(#4f6359,#a3b8ad);
+--line:light-dark(#d9e3dc,#21392f);--card:light-dark(#f1f5f2,#10271e);--board:#0f4532;--board2:#0b3526;
+--copper:light-dark(#a9601f,#e3a265);--cu:#d08a45;--silk:#f4f7f2;--good:light-dark(#1d7a4c,#5fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5.2vw,52px)}h2{font-size:clamp(28px,3.6vw,38px)}h3{font-size:22px;margin-top:26px}
+p{margin:12px 0}a{color:var(--copper)}
+.wrap{max-width:1080px;margin:0 auto}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.hero{background:radial-gradient(120% 90% at 80% 10%,#16603f 0,var(--board) 45%,var(--board2) 100%);color:var(--silk)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,4vw,48px);align-items:center}
+.hero p{color:#cfe2d6;max-width:60ch}.hero .who{font-size:15px;color:#a9cbb8;margin-top:18px}
+.hero svg{width:100%;height:auto;display:block}
+.facts{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:22px}
+.facts b{display:block;font:700 30px/1 "Barlow Condensed",sans-serif;color:var(--cu)}.facts span{font-size:14px;color:#cfe2d6}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:4px;padding:8px max(5vw,16px);white-space:nowrap}
+nav a{flex:none;text-decoration:none;color:var(--muted);font-size:15px;padding:8px 10px;border-radius:6px}
+nav a:hover,nav a:focus-visible{color:var(--ink);background:var(--card);outline:none}
+section{border-bottom:1px solid var(--line)}
+.head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.slides{font-size:14px;color:var(--copper);font-weight:600;border:1px solid currentColor;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.lead{font-size:19px;color:var(--muted);max-width:70ch}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:18px 0}
+.card{background:var(--card);border-radius:10px;padding:16px 18px}
+.card h4{margin:0 0 6px;font:600 18px/1.25 Barlow,sans-serif}.card p{margin:6px 0;font-size:16px}
+.slide{border:1px solid var(--line);border-radius:12px;margin:22px 0;overflow:hidden;background:var(--bg)}
+.slide .bar{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--board);color:var(--silk);padding:10px 16px;font-size:15px}
+.slide .bar b{font-family:"Barlow Condensed",sans-serif;font-size:19px;letter-spacing:.2px}
+.slide .body{padding:16px 18px}
+.slide ul{margin:6px 0;padding-left:20px}.slide li{margin:4px 0}
+figure{margin:18px 0}figure img{width:100%;height:auto;display:block;border-radius:8px;background:#fff}
+figcaption{font-size:14px;color:var(--muted);margin-top:8px}
+.eq{font:15px/1.7 "JetBrains Mono",monospace;background:var(--card);border-left:3px solid var(--copper);padding:12px 16px;border-radius:6px;overflow-x:auto;white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:12px 0}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:14px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.ours td{background:color-mix(in srgb,var(--copper) 12%,transparent)}
+td b{color:var(--copper)}
+.scroll{overflow-x:auto}
+.key{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:18px 0}
+.key div{background:var(--card);border-radius:10px;padding:14px}.key b{display:block;font:700 30px/1 "Barlow Condensed",sans-serif;color:var(--copper)}.key span{font-size:14px;color:var(--muted)}
+.demo{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin:16px 0}
+.grid{display:grid;gap:2px;background:var(--line);padding:2px;border-radius:6px}
+.grid i{aspect-ratio:1;background:var(--card);display:block}.grid i.on{background:var(--copper)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button{font:600 15px Barlow,sans-serif;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--board);color:var(--silk);border-color:var(--board)}
+button:focus-visible{outline:2px solid var(--copper);outline-offset:2px}
+.out{font-size:16px}.out b{color:var(--copper)}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0;counter-reset:s}
+.flow div{background:var(--card);border-radius:10px;padding:12px 14px;border-top:3px solid var(--board);font-size:15px}
+.flow div b{display:block;font:600 17px Barlow,sans-serif;margin-bottom:4px}
+.flow div em{display:block;font-style:normal;color:var(--copper);font-size:13px;margin-top:6px}
+details{border-top:1px solid var(--line);padding:12px 0}details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:600;font-size:17px;min-height:28px}
+details p{color:var(--ink)}
+.note{font-size:14px;color:var(--muted)}
+footer{padding:28px max(5vw,16px);color:var(--muted);font-size:14px}
+@media(max-width:820px){.hero .wrap,.demo{grid-template-columns:1fr}}
+@media(max-width:600px){body{font-size:16px}table{font-size:13px}th,td{padding:6px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.pulse{animation:p 2.4s ease-in-out infinite}@keyframes p{50%{opacity:.35}}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band hero">
+<div class="wrap">
+<div>
+<h1>Label-Efficient PCB Defect Detection via Template-Aware Self-Supervised Pretraining</h1>
+<p>A complete walkthrough of the project: the problem, every concept it uses, how each stage was built, what the experiments found, and how to defend it in a viva. Each chapter follows the matching slides of the presentation.</p>
+<div class="facts">
+<div><b>79,295</b><span>unlabelled patches</span></div>
+<div><b>0.939</b><span>mAP@0.5 with 10% labels</span></div>
+<div><b>0.818</b><span>linear probe F1 with 2% labels</span></div>
+</div>
+<p class="who">Divya Prakash and Dr. Rajatha · Dept. of CSE, RV College of Engineering · Deep Learning, Experiential Learning</p>
+</div>
+<svg viewBox="0 0 600 330" role="img" aria-label="A tested PCB patch with a short defect, its defect-free template, and the difference map that isolates the defect">
+<defs>
+<symbol id="traces" viewBox="0 0 170 170">
+<rect width="170" height="170" rx="8" fill="#0b3526"/>
+<rect x="28" y="0" width="16" height="170" fill="#d08a45"/>
+<rect x="76" y="0" width="16" height="120" fill="#d08a45"/>
+<rect x="76" y="104" width="94" height="16" fill="#d08a45"/>
+<rect x="124" y="0" width="16" height="70" fill="#d08a45"/>
+<circle cx="132" cy="70" r="15" fill="#d08a45"/><circle cx="132" cy="70" r="6" fill="#0b3526"/>
+<circle cx="36" cy="140" r="13" fill="#d08a45"/><circle cx="36" cy="140" r="5" fill="#0b3526"/>
+</symbol>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f4f7f2"/></marker>
+</defs>
+<g transform="translate(10,20)">
+<use href="#traces" width="170" height="170"/>
+<rect x="44" y="40" width="32" height="12" fill="#f0b070"/>
+<circle cx="60" cy="46" r="24" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="4 4" class="pulse"/>
+<text x="85" y="198" fill="#f4f7f2" font-family="Barlow" font-size="16" text-anchor="middle">Tested image</text>
+<text x="85" y="216" fill="#a9cbb8" font-family="Barlow" font-size="13" text-anchor="middle">short between two tracks</text>
+</g>
+<g transform="translate(215,20)">
+<use href="#traces" width="170" height="170"/>
+<text x="85" y="198" fill="#f4f7f2" font-family="Barlow" font-size="16" text-anchor="middle">Template</text>
+<text x="85" y="216" fill="#a9cbb8" font-family="Barlow" font-size="13" text-anchor="middle">defect-free, pixel aligned</text>
+</g>
+<g transform="translate(420,20)">
+<rect width="170" height="170" rx="8" fill="#06180f"/>
+<rect x="44" y="40" width="32" height="12" fill="#f0b070"/>
+<text x="85" y="198" fill="#f4f7f2" font-family="Barlow" font-size="16" text-anchor="middle">Difference map</text>
+<text x="85" y="216" fill="#a9cbb8" font-family="Barlow" font-size="13" text-anchor="middle">XOR, then opening</text>
+</g>
+<text x="197" y="110" fill="#f4f7f2" font-family="Barlow" font-size="22" text-anchor="middle">vs</text>
+<text x="402" y="110" fill="#f4f7f2" font-family="Barlow" font-size="22" text-anchor="middle">=</text>
+<path d="M505 262 C505 300 300 300 300 262" fill="none" stroke="#f4f7f2" stroke-width="1.5" marker-end="url(#ar)"/>
+<text x="402" y="322" fill="#f0b070" font-family="Barlow" font-size="15" text-anchor="middle">differs, so the template becomes a hard negative</text>
+</svg>
+</div>
+</header>
+
+<nav aria-label="Chapters"><div class="scroll">
+<a href="#problem">Problem</a><a href="#basics">Foundations</a><a href="#dataset">Dataset</a><a href="#patches">Patches</a><a href="#diff">Difference map</a><a href="#pipeline">Pipeline</a><a href="#simclr">SimCLR</a><a href="#novelty">Novelty</a><a href="#choices">Pretraining</a><a href="#stages">Stage A and B</a><a href="#metrics">Metrics</a><a href="#tools">Tools</a><a href="#results">Results</a><a href="#analysis">Analysis</a><a href="#conclusions">Conclusions</a><a href="#code">Code map</a><a href="#viva">Viva questions</a><a href="#glossary">Glossary</a><a href="#refs">References</a>
+</div></nav>
+
+<main>
+
+<section id="problem" class="band"><div class="wrap">
+<div class="head"><h2>1. The problem and the research questions</h2><span class="slides">Slides 3 and 4</span></div>
+<p class="lead">Factories photograph every board but almost never label defects. This project asks whether unlabelled boards, plus the defect-free reference every factory already stores, can replace most of those labels.</p>
+
+<h3>What a PCB inspection line does</h3>
+<p>A printed circuit board (PCB) carries copper tracks that connect components. After etching, an <b>automated optical inspection (AOI)</b> machine photographs every board and compares it with a <b>golden template</b>: an image of the same design known to be defect-free. Anything that differs may be a defect: copper missing where it should be, or copper present where it should not be.</p>
+
+<div class="cols">
+<div class="card"><h4>Images are abundant</h4><p>An AOI line images thousands of boards per shift. Every design already has a stored template.</p></div>
+<div class="card"><h4>Labels are expensive</h4><p>Defects are tiny: the median box is about 35 × 33 pixels on a 640 × 640 board. Drawing boxes needs trained inspectors and must be redone for each new board design.</p></div>
+<div class="card"><h4>The opportunity</h4><p>Self-supervised learning learns from unlabelled images. The template gives a free, label-free hint of where a defect might be.</p></div>
+</div>
+
+<h3>Why this is a deep learning problem</h3>
+<p>Modern detectors such as Faster R-CNN learn excellent defect detectors, but only when trained on thousands of labelled boxes. The practical bottleneck is therefore <b>label efficiency</b>: how much accuracy you get per labelled board, not the best score with every label available.</p>
+
+<div class="slide"><div class="bar"><b>Research questions</b><span>Slide 4</span></div><div class="body">
+<ul>
+<li><b>RQ1, label efficiency.</b> Does contrastive pretraining on unlabelled PCB patches let a Faster R-CNN reach good mAP with only 10% or 25% of the labelled boards, compared with random and ImageNet starting weights?</li>
+<li><b>RQ2, template awareness.</b> Does using the aligned template inside the contrastive objective, as an extra positive where the board is clean and as a hard negative where it differs, improve the learned representation?</li>
+</ul>
+<p>Three hypotheses are tested: H1, PCB-specific SimCLR beats random init and closes the gap to ImageNet when labels are scarce. H2, template-aware SimCLR beats plain SimCLR. H3, naively treating the template as a positive hurts defect classes.</p>
+</div></div>
+</div></section>
+
+<section id="basics" class="band"><div class="wrap">
+<div class="head"><h2>2. Deep learning foundations, from scratch</h2><span class="slides">Background for every later chapter</span></div>
+<p class="lead">Everything in this project is built from a handful of ideas. If you understand these, every later chapter reads easily.</p>
+
+<h3>A neural network is a function with millions of adjustable numbers</h3>
+<p>A neural network takes an input, here a 64 × 64 image patch, and turns it into an output, such as a score for each of the seven classes. Inside are millions of numbers called <b>weights</b>. Training means adjusting those weights so the outputs become correct. To do that we need three things: a <b>loss</b> that measures how wrong the output is, <b>backpropagation</b> that computes how each weight affects the loss, and an <b>optimiser</b> that nudges every weight in the direction that lowers the loss.</p>
+
+<h3>Convolution: the building block for images</h3>
+<p>A convolution slides a small filter, typically 3 × 3, across the image. At each position it multiplies the filter by the pixels underneath and sums them into one number. One filter might respond to vertical edges, another to corners. A convolutional layer applies dozens of filters at once, producing a stack of feature maps. Stacking layers builds a hierarchy: early layers see edges, middle layers see shapes such as track ends and pads, deep layers see whole patterns such as "a bridge between two tracks". Two properties make convolutions ideal for PCBs: the same filter is reused everywhere, so a short is recognised wherever it appears, and the layer works on any input size, which is why a patch-trained encoder can later process whole boards.</p>
+
+<h3>Activation, pooling and stride</h3>
+<p>After each convolution a <b>ReLU</b> activation sets negative values to zero. Without such a non-linearity, stacking layers would collapse into one linear function. <b>Stride</b> and <b>pooling</b> shrink the feature maps step by step, so deeper layers summarise larger regions of the input. ResNet-18 reduces a 64 × 64 patch to a 2 × 2 grid, then averages it into a single vector of 512 numbers.</p>
+
+<h3>Batch normalisation</h3>
+<p>BatchNorm rescales each layer's outputs to have a stable mean and spread across the batch, then lets the network learn its own scale and shift. It makes training faster and less sensitive to the learning rate. torchvision freezes BatchNorm in detectors by default, assuming ImageNet statistics; this project keeps it trainable for every arm, because a randomly initialised backbone has no sensible statistics to freeze.</p>
+
+<h3>Residual connections and ResNet-18</h3>
+<p>Very deep networks used to train worse than shallow ones because gradients faded as they passed back through many layers. A <b>residual block</b> computes a correction F(x) and adds it to its own input: output = x + F(x). The shortcut gives gradients a direct path, so deep networks train reliably. ResNet-18 has 18 weighted layers arranged in four stages of residual blocks, with 64, 128, 256 and 512 channels. It is the smallest standard ResNet with public ImageNet weights, which is why it was chosen: one architecture serves every arm and fits an 8 GB GPU.</p>
+
+<h3>Softmax and cross-entropy</h3>
+<p>A classifier outputs one raw score per class. <b>Softmax</b> turns scores into probabilities that sum to one: p<sub>c</sub> = exp(score<sub>c</sub>) / Σ exp(score<sub>k</sub>). <b>Cross-entropy</b> loss is −log of the probability given to the correct class. If the model gives the right class probability 0.9, the loss is 0.105; at 0.5 it is 0.693; at 0.1 it is 2.303. So confident mistakes are punished hardest. NT-Xent, the SimCLR loss, is exactly this cross-entropy, where the "correct class" is the matching view.</p>
+
+<h3>Class weights for imbalance</h3>
+<p>Background patches outnumber each defect class roughly ten to one. Plain cross-entropy would then learn to say "background" too often. The project multiplies each class's loss by a weight proportional to 1 / √(class frequency). The square root is a compromise: full inverse weighting would overcorrect and make rare classes noisy.</p>
+
+<h3>Optimisers: SGD, momentum, Adam and AdamW</h3>
+<div class="cols">
+<div class="card"><h4>SGD</h4><p>Stochastic gradient descent moves each weight by −learning rate × gradient, computed on a small batch rather than the whole dataset.</p></div>
+<div class="card"><h4>Momentum</h4><p>Keeps a running average of past gradients, so updates roll smoothly through noise instead of zig-zagging. Used for the Faster R-CNN stage.</p></div>
+<div class="card"><h4>AdamW</h4><p>Adam gives every weight its own step size based on its recent gradient sizes. AdamW applies weight decay separately, which regularises properly. Used for pretraining and Stage A.</p></div>
+</div>
+<p><b>Weight decay</b> gently shrinks every weight toward zero each step. It discourages the network from relying on a few huge weights, which reduces overfitting, especially important when Stage A trains on as few as 20 labelled boards.</p>
+
+<h3>Learning-rate warm-up and cosine schedule</h3>
+<p>At the start, weights are random and gradients can be large and misleading, so the learning rate rises linearly from near zero during a short <b>warm-up</b>: 5 epochs in pretraining, 300 iterations in detection. After that a <b>cosine schedule</b> lowers it smoothly along half a cosine curve to zero, so early training explores and late training settles into a good minimum.</p>
+
+<h3>Mixed precision</h3>
+<p>Normal training stores numbers in 32-bit floats. <b>fp16 autocast</b> runs most operations in 16-bit, which is about twice as fast and halves memory, making the batch of 512 patches possible on 8 GB. Very small gradients can round to zero in 16-bit, so a <b>GradScaler</b> multiplies the loss by a large factor before backpropagation and divides the gradients back afterwards.</p>
+
+<h3>Overfitting, validation and test</h3>
+<p>A network can memorise its training data instead of learning general rules; it then scores well on training data and poorly on new data. To detect this, a <b>validation set</b> that is never trained on picks the best checkpoint, and a separate <b>test set</b> is read only once at the end to report results. Using the test set to choose anything would leak information and inflate the scores, so this project never does.</p>
+
+<h3>Data augmentation</h3>
+<p>Augmentation creates new training examples by transforming existing ones: rotating, flipping, cropping, blurring, adding noise. It teaches the network that these changes do not alter the answer. For PCBs, all eight rotations and flips are valid because a defect is the same defect in any orientation. Colour jitter is skipped because the images are pure black and white. In SimCLR, augmentation is more than a regulariser: it defines the learning task itself.</p>
+
+<h3>Transfer learning</h3>
+<p>Instead of starting from random weights, start from weights trained on another task and adapt them. ImageNet weights come from 1.2 million labelled natural photos. Self-supervised weights come from the 79k unlabelled PCB patches. The whole project is a careful comparison of which starting point transfers best when labels are scarce.</p>
+</div></section>
+
+<section id="dataset" class="band"><div class="wrap">
+<div class="head"><h2>3. The DeepPCB dataset</h2><span class="slides">Slides 5 and 6</span></div>
+<p class="lead">DeepPCB (Tang et al., 2019) is the standard benchmark for this task, and it is unusual: every tested image comes with its own aligned defect-free template.</p>
+<div class="key">
+<div><b>1,500</b><span>image pairs, 640 × 640, binarised</span></div>
+<div><b>10,013</b><span>annotated defect boxes</span></div>
+<div><b>6</b><span>defect classes</span></div>
+<div><b>11</b><span>board design groups</span></div>
+</div>
+<figure><img src="figures/dataset_pair.png" alt="Tested image with annotations, its template, and the difference map" loading="lazy"><figcaption>Figure 1. A tested image with its annotated defects, the aligned defect-free template, and the label-free difference map computed from the two.</figcaption></figure>
+
+<h3>The six defect classes</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Class</th><th>What it is on the board</th><th>Copper</th></tr></thead><tbody>
+<tr><td>Open</td><td>A track is broken, so a connection is cut.</td><td>missing</td></tr>
+<tr><td>Short</td><td>A bridge of copper joins two tracks that must stay separate.</td><td>extra</td></tr>
+<tr><td>Mousebite</td><td>A bite-shaped notch eaten into the edge of a track.</td><td>missing</td></tr>
+<tr><td>Spur</td><td>A thin protrusion sticking out of a track.</td><td>extra</td></tr>
+<tr><td>Spurious copper</td><td>An isolated island of copper where there should be none.</td><td>extra</td></tr>
+<tr><td>Pin-hole</td><td>A small hole inside a copper area.</td><td>missing</td></tr>
+</tbody></table></div>
+<figure><img src="figures/class_patches.png" alt="Example patches of each defect class" loading="lazy"><figcaption>Figure 2. Example 64 × 64 labelled patches for each class.</figcaption></figure>
+
+<h3>Splits used</h3>
+<div class="scroll"><table><thead><tr><th>Split</th><th class="n">Images</th><th class="n">Boxes</th></tr></thead><tbody>
+<tr><td>Train</td><td class="n">900</td><td class="n">6,202</td></tr>
+<tr><td>Validation (10% of trainval, stratified by board group)</td><td class="n">100</td><td class="n">671</td></tr>
+<tr><td>Test (official)</td><td class="n">500</td><td class="n">3,140</td></tr>
+<tr><td>of which unseen designs (4 board groups)</td><td class="n">332</td><td class="n">–</td></tr>
+</tbody></table></div>
+<p><b>Why an unseen-design split matters.</b> 332 test boards come from four board groups (12000, 12100, 12300, 90100) that never appear in training. Scoring them separately shows whether a model learned what a defect looks like, or just memorised the copper layouts it saw.</p>
+<p><b>Class imbalance.</b> Background patches are added at two per defect (12,404 train, 1,342 validation, 6,280 test). The imbalance is handled three ways: a 2:1 background ratio, inverse square-root class weights in the loss, and macro F1 as the selection metric so background cannot dominate the score.</p>
+<figure><img src="figures/class_counts.png" alt="Labelled defect patches per class and split" loading="lazy"><figcaption>Figure 3. Labelled defect patches per class and split.</figcaption></figure>
+<p class="note">DeepPCB is released by its authors for research use only.</p>
+</div></section>
+
+<section id="patches" class="band"><div class="wrap">
+<div class="head"><h2>4. Patches: what the encoder actually sees</h2><span class="slides">Slide 7</span></div>
+<p class="lead">The encoder is pretrained on small 64 × 64 crops, not whole boards. Two separate patch sets are built.</p>
+<div class="cols">
+<div class="card"><h4>Set 1: unlabelled SSL triples</h4><p>79,295 patches = 73,098 dense grid crops + 6,197 crops centred on difference components, jittered up to 8 px so defects are over-sampled without using labels.</p><p>Each entry stores the tested crop, the template crop at the same location, and a difference state: clean, differs or ambiguous. No annotation is used.</p></div>
+<div class="card"><h4>Set 2: labelled 7-class patches</h4><p>One crop per annotated box, centred on it. Boxes over 64 px are cropped at 1.2 × the longer side and resized to 64.</p><p>Background: two random crops per defect that clear every box by 4 px, labelled class 0. Built separately for train, validation and test.</p></div>
+</div>
+<h3>Why 64-pixel patches</h3>
+<ul>
+<li>The median defect box is 35 × 33 px and the 95th percentile is 68 px, so a 64 px crop holds the defect plus context. On a 640 px board the same defect is under 1% of the pixels.</li>
+<li>Contrastive learning needs big batches for negatives: 512 patches of 64 × 64 fit one fp16 batch on an 8 GB GPU.</li>
+<li>Faster R-CNN later takes whole boards. Convolutions do not care about input size, so the encoder trained on patches loads into the detector backbone unchanged.</li>
+</ul>
+</div></section>
+
+<section id="diff" class="band"><div class="wrap">
+<div class="head"><h2>5. The label-free signal: the template difference map</h2><span class="slides">Slides 8 and 9</span></div>
+<p class="lead">The key idea of the project is a cheap, label-free way to tell whether a patch contains something that differs from the design.</p>
+<div class="eq">d = (test &gt; 127) XOR (template &gt; 127) &nbsp;&nbsp;then&nbsp;&nbsp; loose = open<sub>3×3</sub>(d), &nbsp; strict = open<sub>5×5</sub>(d)</div>
+<ul>
+<li><b>Threshold 127</b> is the midpoint of an already binarised image; any cut from about 50 to 200 gives the same mask.</li>
+<li><b>XOR</b> is 1 exactly where tested and template disagree, that is copper added or missing. Subtraction would need a second threshold.</li>
+<li><b>Morphological opening</b> is an erosion followed by a dilation with a k × k square. It deletes every white region thinner than k pixels and leaves thicker regions unchanged. That removes the 1 to 2 px outlines caused by slight misalignment between the two images.</li>
+</ul>
+
+<h3>Try it: how opening cleans the map</h3>
+<p>The grid below is a toy XOR map with three regions: a 1-pixel line along a track edge (alignment noise), a 3-pixel-thick spur, and a 6 × 5 blob of spurious copper. Erosion keeps a pixel only if its whole k × k neighbourhood is white; dilation then regrows every survivor.</p>
+<div class="demo">
+<div class="grid" id="grid" aria-label="Pixel grid of the difference map"></div>
+<div>
+<div class="btns" role="group" aria-label="Map stage">
+<button data-k="0" aria-pressed="true">XOR only</button>
+<button data-k="3" aria-pressed="false">Opening 3 × 3, loose</button>
+<button data-k="5" aria-pressed="false">Opening 5 × 5, strict</button>
+</div>
+<p class="out" id="out"></p>
+<p class="note">Loose keeps every defect at least 3 px thick, so it touches 99.7% of annotated training boxes. Strict also removes thin defects such as hairline shorts (80.2% recall), but what survives is almost certainly a real defect.</p>
+</div>
+</div>
+
+<h3>Patch states</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Rule in a 64 × 64 window</th><th>State</th><th>How pretraining uses it</th></tr></thead><tbody>
+<tr><td>strict pixels ≥ 10</td><td>differs (16.4%)</td><td>template crop becomes a hard negative</td></tr>
+<tr><td>else loose pixels ≥ 10</td><td>ambiguous (5.6%)</td><td>template ignored, plain SimCLR</td></tr>
+<tr><td>else</td><td>clean (78.0%)</td><td>template crop is a valid positive view</td></tr>
+</tbody></table></div>
+<p>The floor of 10 out of 4,096 pixels guards against stray pixels. The ambiguous state exists because the map is high-recall, not perfect: alignment noise creates false differences, and those patches are better left out of the template logic.</p>
+<figure><img src="figures/ssl_patch_states.png" alt="Unlabelled patches with their template crops in the three states" loading="lazy"><figcaption>Figure 4. Unlabelled SSL patches next to their template crops. Rows: clean, differs, ambiguous.</figcaption></figure>
+</div></section>
+
+<section id="pipeline" class="band"><div class="wrap">
+<div class="head"><h2>6. The end-to-end pipeline</h2><span class="slides">Slide 10</span></div>
+<p class="lead">Six stages, with labels entering only at Stage A and B, and the test set read once.</p>
+<div class="flow">
+<div><b>1. Prepare</b>Clone DeepPCB, parse annotations, official test split, 10% group-stratified validation split.<em>labels used: none</em></div>
+<div><b>2. Patches</b>79k unlabelled triples with template and state; labelled 7-class patches.<em>labels used: none</em></div>
+<div><b>3. Pretrain</b>ResNet-18 + projector, SimCLR or template-aware SimCLR, 60 epochs, batch 512.<em>labels: kNN monitor only</em></div>
+<div><b>4. Stage A</b>Fine-tune as a 7-class patch classifier at 2, 10, 25, 100% labels, 3 seeds.<em>labels: fraction</em></div>
+<div><b>5. Stage B</b>Same weights into Faster R-CNN R18-FPN at 10, 25, 100% labels.<em>labels: fraction</em></div>
+<div><b>6. Report</b>Tables, plots, Grad-CAM, t-SNE, RESULTS.md and a Gradio demo.<em>test read once</em></div>
+</div>
+<p>Four initialisations pass through exactly the same Stage A and Stage B code: <b>random</b>, <b>ImageNet</b>, <b>SimCLR on PCB patches</b>, and <b>template-aware SimCLR</b>. A fifth, the naive template-positive ablation, is added in Stage A. Only the starting weights change between them, which is what makes the comparison fair.</p>
+</div></section>
+
+<section id="simclr" class="band"><div class="wrap">
+<div class="head"><h2>7. Concept: contrastive pretraining with SimCLR</h2><span class="slides">Slide 11</span></div>
+<p class="lead">Self-supervised learning invents its own training task from unlabelled data. SimCLR's task is: recognise two distorted copies of the same patch among many others.</p>
+<h3>How SimCLR works, step by step</h3>
+<ol>
+<li>Take a batch of N patches. Make two random augmentations of each, giving 2N views.</li>
+<li>Pass every view through the encoder f (ResNet-18, giving a 512-number feature) and a small projector g (an MLP 512 → 512 → 128).</li>
+<li>The two views of the same patch form a <b>positive pair</b>. Every other view in the batch is a <b>negative</b>.</li>
+<li>The NT-Xent loss pulls positives together and pushes negatives apart in the 128-d space.</li>
+<li>After training, the projector is thrown away. The encoder's features are what transfer to downstream tasks.</li>
+</ol>
+<div class="eq">L(i) = −log [ exp(sim(z<sub>i</sub>, z<sub>j</sub>) / τ) / Σ<sub>k≠i</sub> exp(sim(z<sub>i</sub>, z<sub>k</sub>) / τ) ] &nbsp;&nbsp; τ = 0.2</div>
+<p><b>Reading the formula.</b> sim is the cosine similarity of the projected vectors. The fraction is a softmax: the probability the model assigns to picking the true partner j out of all other 2N − 1 views. Minimising −log of it forces the positive to be the most similar view. The temperature τ sharpens the softmax, so the most confusable negatives dominate the gradient. The loss is averaged over all 2N anchors.</p>
+<h3>Worked example with real numbers</h3>
+<p>Take one anchor with τ = 0.2. Its positive partner has cosine similarity 0.8, and two ordinary negatives have 0.3 and 0.1.</p>
+<div class="scroll"><table><thead><tr><th>View</th><th class="n">Similarity</th><th class="n">sim / τ</th><th class="n">exp(sim / τ)</th></tr></thead><tbody>
+<tr><td>Positive partner</td><td class="n">0.8</td><td class="n">4.0</td><td class="n">54.60</td></tr>
+<tr><td>Negative 1</td><td class="n">0.3</td><td class="n">1.5</td><td class="n">4.48</td></tr>
+<tr><td>Negative 2</td><td class="n">0.1</td><td class="n">0.5</td><td class="n">1.65</td></tr>
+</tbody></table></div>
+<p>The probability of picking the partner is 54.60 / 60.73 = 0.899, so the loss is −log 0.899 = <b>0.106</b>. The model is already doing well.</p>
+<p>Now add the template crop as a hard negative with similarity 0.7, because it looks almost identical to the anchor. Its term is exp(3.5) = 33.12. The denominator becomes 93.85, the probability drops to 0.582, and the loss jumps to <b>0.541</b>. That five-fold jump is the learning signal: the only way to bring the loss back down is to lower the anchor's similarity to its own template, and the only difference between them is the defect. Notice also why τ = 0.2 matters: dividing by a small number stretches the gaps between similarities, so the near-duplicate template dominates the denominator.</p>
+<div class="cols">
+<div class="card"><h4>PCB-specific augmentation</h4><p>Random resized crop, all 8 dihedral transforms (rotations and flips, since defects have no orientation), contrast, brightness, blur and noise. No colour jitter because images are binarised.</p></div>
+<div class="card"><h4>Why a projector head</h4><p>The contrastive loss distorts the layer it acts on. A disposable projector absorbs that distortion, so the encoder underneath stays general.</p></div>
+<div class="card"><h4>Monitoring without leakage</h4><p>Every 10 epochs a kNN classifier (k = 20) on frozen features is scored on validation patches. Labels only watch the run; no gradient ever uses them.</p></div>
+</div>
+</div></section>
+
+<section id="novelty" class="band"><div class="wrap">
+<div class="head"><h2>8. The novelty: template-aware SimCLR</h2><span class="slides">Slide 12</span></div>
+<p class="lead">Plain SimCLR ignores the template. A naive use of it is harmful. The proposed method routes each patch by its label-free difference state.</p>
+<div class="cols">
+<div class="card"><h4>Clean patch: template is a positive</h4><p><b>What:</b> with probability p = 0.5 the second view is the template crop instead of a second augmentation.</p><p><b>Why:</b> the template shows the same copper captured differently. It adds real nuisance variation, such as alignment and binarisation noise, that augmentation cannot invent.</p></div>
+<div class="card"><h4>Differing patch: template is a hard negative</h4><p><b>What:</b> both views come from the tested crop. The template crop at the same location is added as an extra negative for both views of that anchor.</p><p><b>Why:</b> the only thing separating anchor and template is the defect, so the encoder is forced to represent the defect instead of ignoring it.</p></div>
+<div class="card"><h4>Ambiguous patch: template ignored</h4><p><b>What:</b> plain SimCLR.</p><p><b>Why:</b> alignment artefacts would otherwise become false hard negatives or false positives.</p></div>
+</div>
+<h3>The loss change</h3>
+<div class="eq">L′(i) = −log [ exp(s<sub>ij</sub>/τ) / ( Σ<sub>k≠i</sub> exp(s<sub>ik</sub>/τ) + w · exp(sim(z<sub>i</sub>, h<sub>i</sub>)/τ) ) ] &nbsp;&nbsp; w = hard_weight = 1</div>
+<p>The denominator gains one extra term per differing anchor: the similarity to its own template projection h<sub>i</sub>. A <b>hard negative</b> is a negative that looks very similar to the anchor, and those give the strongest learning signal (Robinson et al., 2021). Normally they must be searched for in feature space; here the data hands one over for free. A <b>hard gap</b> statistic, positive similarity minus template similarity, is logged to confirm the negative is actually being pushed away. It grew from 0.137 to 0.521 during training.</p>
+<h3>One pretraining step, traced end to end</h3>
+<ol>
+<li>At the start of each epoch the 79,295 cached triples are shuffled; each step takes the next 512. Each brings its tested crop, template crop and state, already sitting in GPU memory.</li>
+<li>View 1 is always an augmentation of the tested crop.</li>
+<li>View 2 depends on the state. For clean patches, a coin flip with p = 0.5 picks either the augmented template crop or a second augmentation of the tested crop. For differing and ambiguous patches it is always a second augmentation of the tested crop.</li>
+<li>For differing patches only, the template crop is also augmented and passed through the network to give its projection h<sub>i</sub>.</li>
+<li>All views go through ResNet-18 and the projector in one fp16 forward pass, giving 128-number vectors that are normalised to unit length.</li>
+<li>A 1024 × 1024 similarity matrix is computed between all views and divided by τ. The diagonal, each view against itself, is masked out.</li>
+<li>For each differing anchor, one extra column holds its similarity to h<sub>i</sub>; for other anchors that column is masked out.</li>
+<li>Cross-entropy picks out each view's partner, the loss is averaged, backpropagated through the GradScaler, and AdamW updates the weights.</li>
+<li>Logged per step: loss, the fraction of anchors whose partner scored highest, and the hard gap.</li>
+</ol>
+<p>Augmentations run on the GPU in a single batched call with different random parameters for every sample, so there is no slow image-loading loop on the CPU.</p>
+
+<h3>The ablation: why routing matters</h3>
+<p>The <b>template-positive</b> variant always uses the template as a positive, whatever the state. For a defective patch this asks the encoder to map "with defect" and "without defect" to the same point, which teaches it to be blind to defects. It is kept to prove that the gain comes from routing by the difference map, not from using templates at all.</p>
+</div></section>
+
+<section id="choices" class="band"><div class="wrap">
+<div class="head"><h2>9. Pretraining choices and the reason for each</h2><span class="slides">Slide 13</span></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Choice</th><th>Setting</th><th>Reason</th></tr></thead><tbody>
+<tr><td>Encoder</td><td>ResNet-18, torchvision, fc removed</td><td>Smallest ResNet with ImageNet weights; one weight set fits both the classifier and the detector backbone.</td></tr>
+<tr><td>Input</td><td>grey × 3 channels, ImageNet mean and std</td><td>Keeps the ImageNet arm usable; every arm shares one normalisation, so input is not a hidden variable.</td></tr>
+<tr><td>Projector</td><td>MLP 512-512-128, discarded after</td><td>Absorbs the distortion of the contrastive loss.</td></tr>
+<tr><td>Temperature</td><td>τ = 0.2</td><td>Sharpens the softmax; smaller is unstable, larger flattens the loss.</td></tr>
+<tr><td>Batch</td><td>512</td><td>Negatives come from the batch, so larger is better; 512 × 64 × 64 in fp16 is the 8 GB limit.</td></tr>
+<tr><td>Length</td><td>60 epochs, about 9,000 steps</td><td>kNN monitor flattens near epoch 40; 60 leaves margin.</td></tr>
+<tr><td>Optimiser</td><td>AdamW 1e-3, weight decay 1e-4</td><td>Standard rate for a projector-headed network; small decay bounds the weights.</td></tr>
+<tr><td>Schedule</td><td>5 warm-up epochs, then cosine to 0</td><td>Warm-up protects random weights from large early steps; cosine lets weights settle.</td></tr>
+<tr><td>p_template</td><td>0.5 on clean patches</td><td>Keeps both the template view and the plain two-augmentation view.</td></tr>
+<tr><td>hard_weight</td><td>1.0</td><td>No up-weighting needed: the hard gap grew from 0.14 to 0.52 unaided.</td></tr>
+<tr><td>Augmentation</td><td>crop 0.35 to 1, 8 dihedral, contrast 0.4, brightness 0.2, blur and noise p 0.5</td><td>Orientation-invariant defects; crops keep at least a third of the patch.</td></tr>
+<tr><td>Precision</td><td>fp16 autocast, GradScaler, channels-last</td><td>About 2× throughput and half the memory; the scaler stops small gradients underflowing.</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="stages" class="band"><div class="wrap">
+<div class="head"><h2>10. Stage A classification and Stage B detection</h2><span class="slides">Slides 14, 15 and 16</span></div>
+<h3>Stage A: patch classification with 7 classes</h3>
+<p>The pretrained ResNet-18 gets a linear head on its 512-d feature and is trained on a nested, group-stratified subset of labelled images (2, 10, 25 or 100%). Two variants are run:</p>
+<ul>
+<li><b>Fine-tuning:</b> the whole network trains. It measures what the representation becomes after supervised repair.</li>
+<li><b>Linear probe:</b> the encoder is frozen and only the head trains. It measures the representation itself, which is the cleanest test of pretraining quality.</li>
+</ul>
+<p>The linear probe trains its single layer with AdamW at 1e-3 and weight decay 1e-4. Fine-tuning settings: 1,500 steps at every fraction (fixed epochs would give the 2% arm fewer updates and confuse labels with training length), batch 256, AdamW 5e-4 with weight decay 0.05, light augmentation, class-weighted cross-entropy, model selection on validation macro F1, three seeds per cell.</p>
+
+<h3>Stage B: Faster R-CNN, explained</h3>
+<p>Faster R-CNN is a <b>two-stage detector</b>. Stage one proposes regions that might contain an object; stage two classifies each region and refines its box.</p>
+<div class="flow">
+<div><b>Input</b>640 × 640 board, grey × 3, ImageNet normalisation</div>
+<div><b>ResNet-18 body</b>Pretrained encoder weights are loaded here</div>
+<div><b>FPN</b>Feature Pyramid Network: levels P2 to P6, fine to coarse, so tiny and large defects both get a suitable scale</div>
+<div><b>RPN</b>Region Proposal Network: anchors of 16, 32, 64, 128, 256 px × 3 aspect ratios score "object or not"</div>
+<div><b>RoI head</b>7-way classification plus box regression per proposal</div>
+<div><b>Output</b>Non-maximum suppression, up to 100 boxes with scores</div>
+</div>
+<h3>Inside Faster R-CNN, part by part</h3>
+<p><b>Backbone and FPN.</b> The ResNet-18 produces feature maps at strides 4, 8, 16 and 32, meaning one feature cell per 4, 8, 16 or 32 input pixels. Deep maps understand more but are coarse; shallow maps are sharp but understand less. The Feature Pyramid Network adds a top-down path that passes the deep meaning back into the sharp maps, plus an extra stride-64 level. For a 640 × 640 board that gives grids of 160², 80², 40², 20² and 10² cells. A 35-pixel short is about 9 cells wide on the stride-4 map, comfortably visible.</p>
+<p><b>Anchors.</b> At every cell of every level, three reference boxes are placed with aspect ratios 0.5, 1 and 2, sized 16 px on the finest level up to 256 px on the coarsest. That is 34,100 cells × 3 = 102,300 anchors per board. Each anchor is a question: is there a defect here, and how should this box move to fit it?</p>
+<p><b>Region Proposal Network.</b> A small convolution looks at each cell and outputs, for each of its anchors, an objectness score and four box offsets. During training, an anchor counts as positive if it overlaps a ground-truth box with IoU ≥ 0.7 and negative below 0.3; 256 anchors per image are sampled, half positive where possible. The RPN loss is binary cross-entropy for objectness plus a smooth-L1 loss on the offsets. At inference the top proposals are kept after non-maximum suppression at IoU 0.7.</p>
+<p><b>RoIAlign and the box head.</b> Each proposal is cut out of the matching FPN level and resampled to a fixed 7 × 7 grid with bilinear interpolation, so boxes of any size become equal-sized inputs. Two fully connected layers then predict a 7-way class score, six defects plus background, and class-specific box refinements. Training samples 512 proposals per image, a quarter of them positive at IoU ≥ 0.5, and uses cross-entropy plus smooth-L1.</p>
+<p><b>Total loss.</b> The detector minimises the sum of four terms: RPN objectness, RPN box regression, head classification and head box regression. One backward pass trains all of them, including the pretrained backbone.</p>
+<p><b>Non-maximum suppression.</b> Several boxes often fire on the same defect. NMS keeps the highest-scoring box and deletes any other box of the same class that overlaps it with IoU above 0.5, then repeats. Up to 100 boxes per board are kept, with scores down to 0.01 so the precision-recall curve can be traced fully.</p>
+<p><b>Where the pretrained weights go.</b> torchvision's detector holds the ResNet inside backbone.body. The project loads each encoder's state into exactly that module and checks that no key is missing. The FPN, RPN and box head always start from random weights, identically for every arm.</p>
+
+<div class="scroll"><table class="stack"><thead><tr><th>Stage B setting</th><th>Reason</th></tr></thead><tbody>
+<tr><td>Anchors 16 to 256 px</td><td>Median box 35 px, 95th percentile 68 px. The default 32 to 512 lacks the small scale and wastes the large one.</td></tr>
+<tr><td>Trainable BatchNorm</td><td>torchvision freezes BatchNorm by default; a random backbone then cannot train, so BN is trainable for every arm.</td></tr>
+<tr><td>SGD 0.01, momentum 0.9, weight decay 1e-4, 300 warm-up iterations, cosine</td><td>Standard Faster R-CNN recipe; gradient clipping at norm 10 absorbs early proposal spikes.</td></tr>
+<tr><td>Batch 8, 2,500 iterations</td><td>8 full boards is the 8 GB limit; validation mAP flattens well before 2,500.</td></tr>
+<tr><td>Dihedral augmentation on whole boards</td><td>Rotations and flips are the only augmentations that stay exact for boxes.</td></tr>
+</tbody></table></div>
+
+<div class="slide"><div class="bar"><b>Experimental protocol and fairness</b><span>Slide 16</span></div><div class="body">
+<ul>
+<li><b>Test set:</b> official 500 images, with the 332 unseen-design boards reported separately.</li>
+<li><b>Validation:</b> 10% of trainval, stratified by board group, used only for model selection.</li>
+<li><b>Label fractions:</b> image-level, nested and group-stratified, so the 10% subset sits inside the 25% subset, which sits inside 100%. Curves across fractions are directly comparable.</li>
+<li><b>Seeds:</b> Stage A three seeds, Stage B one seed.</li>
+<li><b>Fairness:</b> same architecture, normalisation, augmentation, schedule and seeds for every initialisation. Only the starting weights change.</li>
+</ul>
+</div></div>
+</div></section>
+
+<section id="metrics" class="band"><div class="wrap">
+<div class="head"><h2>11. How to read the metrics</h2><span class="slides">Slide 17</span></div>
+<div class="cols">
+<div class="card"><h4>IoU</h4><p>Intersection over Union: overlap area divided by the union area of the predicted and ground-truth boxes. 1 means a perfect match.</p></div>
+<div class="card"><h4>mAP@0.5</h4><p>A prediction counts as correct at IoU ≥ 0.5. AP is computed per class, and mAP is the mean over the six defect classes. The main metric.</p></div>
+<div class="card"><h4>mAP@0.5:0.95</h4><p>AP averaged over IoU thresholds 0.5, 0.55, up to 0.95, COCO style. Rewards tight boxes.</p></div>
+<div class="card"><h4>DeepPCB F-score</h4><p>The dataset paper's protocol: IoU ≥ 0.33, with the F1 at the best score threshold.</p></div>
+</div>
+<h3>From matches to AP</h3>
+<ol>
+<li>For each class, sort predictions by confidence score.</li>
+<li>Walk down the list. A prediction is a true positive if it matches an unused ground-truth box at the IoU threshold, otherwise a false positive.</li>
+<li>Cumulative precision and recall trace a precision-recall curve.</li>
+<li>AP is the area under that curve, VOC all-point interpolated, with precision made monotone from the right.</li>
+</ol>
+<h3>Worked example: IoU</h3>
+<p>A ground-truth box covers pixels (0, 0) to (40, 40) and a prediction covers (10, 10) to (50, 50). Each has area 1,600. They overlap in a 30 × 30 square, area 900. The union is 1,600 + 1,600 − 900 = 2,300. IoU = 900 / 2,300 = <b>0.39</b>. Under mAP@0.5 this prediction is a miss; under the DeepPCB protocol at 0.33 it counts as a hit. That is why the two metrics can rank models differently.</p>
+
+<h3>Worked example: AP for one class</h3>
+<p>A test set has 4 real shorts. The detector makes 5 short predictions, sorted by score, and each is checked against the unused ground truth at IoU ≥ 0.5.</p>
+<div class="scroll"><table><thead><tr><th class="n">Rank</th><th>Match?</th><th class="n">TP so far</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
+<tr><td class="n">1</td><td>true positive</td><td class="n">1</td><td class="n">1.00</td><td class="n">0.25</td></tr>
+<tr><td class="n">2</td><td>true positive</td><td class="n">2</td><td class="n">1.00</td><td class="n">0.50</td></tr>
+<tr><td class="n">3</td><td>false positive</td><td class="n">2</td><td class="n">0.67</td><td class="n">0.50</td></tr>
+<tr><td class="n">4</td><td>true positive</td><td class="n">3</td><td class="n">0.75</td><td class="n">0.75</td></tr>
+<tr><td class="n">5</td><td>false positive</td><td class="n">3</td><td class="n">0.60</td><td class="n">0.75</td></tr>
+</tbody></table></div>
+<p>Precision is made monotone from the right: at each recall level, use the best precision achieved at that recall or higher. Recall climbs in steps of 0.25 with interpolated precision 1.00, 1.00 and 0.75, and never reaches 1 because one short was missed. AP = 0.25 × 1.00 + 0.25 × 1.00 + 0.25 × 0.75 = <b>0.69</b>. mAP is this number averaged over the six defect classes.</p>
+
+<h3>Worked example: F1</h3>
+<p>F1 = 2 × precision × recall / (precision + recall). At rank 4 above, precision 0.75 and recall 0.75 give F1 = 0.75. The DeepPCB protocol scans every score threshold and reports the best such F1. The template-aware detector at 100% labels reaches F 0.940 with precision 0.949 and recall 0.931 at threshold 0.92.</p>
+
+<h3>Classification metrics</h3>
+<ul>
+<li><b>Macro F1:</b> the mean of the seven per-class F1 scores, so the 12k background patches cannot dominate. F1 is the harmonic mean of precision and recall.</li>
+<li><b>Defect macro F1:</b> the same over the six defect classes only.</li>
+<li><b>kNN monitor:</b> nearest-neighbour vote on frozen features, the cheapest proxy, used only during pretraining.</li>
+</ul>
+</div></section>
+
+<section id="tools" class="band"><div class="wrap">
+<div class="head"><h2>12. Tools, hardware and course coverage</h2><span class="slides">Slides 18, 19 and 20</span></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Tool</th><th>Used for</th></tr></thead><tbody>
+<tr><td>PyTorch 2.x with CUDA 12.8</td><td>Models, fp16 autocast and GradScaler, channels-last memory format</td></tr>
+<tr><td>torchvision</td><td>ResNet-18 ImageNet weights, Faster R-CNN, FPN backbone, AnchorGenerator</td></tr>
+<tr><td>NumPy, SciPy</td><td>Patch caches, binary opening and connected components for the difference maps</td></tr>
+<tr><td>Pillow, Matplotlib</td><td>Image I/O, dataset figures, label-efficiency plots, confusion matrices</td></tr>
+<tr><td>scikit-learn</td><td>t-SNE of embeddings, kNN monitor</td></tr>
+<tr><td>Gradio</td><td>Interactive demo: board detection, difference map, patch Grad-CAM</td></tr>
+<tr><td>pytest</td><td>Unit tests for the sampler, box transforms, NT-Xent and detection metrics</td></tr>
+</tbody></table></div>
+<p><b>Hardware:</b> one NVIDIA RTX 4070 Laptop GPU with 8 GB, Windows 11, Python 3.13. Augmentation runs batched on the GPU with per-sample random parameters, image caches stay on the GPU, and every run is resumable.</p>
+<h3>The full experiment grid</h3>
+<div class="key">
+<div><b>3</b><span>encoders pretrained, 60 epochs each</span></div>
+<div><b>60</b><span>Stage A fine-tune runs</span></div>
+<div><b>60</b><span>linear-probe runs</span></div>
+<div><b>12</b><span>Faster R-CNN detectors</span></div>
+<div><b>9.4 h</b><span>total GPU time</span></div>
+</div>
+<h3>Deep learning syllabus topics applied</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Topic</th><th>Where it appears</th></tr></thead><tbody>
+<tr><td>Convolutional networks</td><td>ResNet-18 encoder with residual blocks; feature pyramid for detection</td></tr>
+<tr><td>Transfer learning</td><td>ImageNet and self-supervised initialisations; fine-tuning versus linear probe</td></tr>
+<tr><td>Data augmentation</td><td>GPU random resized crop, dihedral group, blur, noise, contrast, brightness</td></tr>
+<tr><td>Self-supervised learning</td><td>SimCLR, NT-Xent, temperature, projector, template-aware hard negatives</td></tr>
+<tr><td>Object detection</td><td>Faster R-CNN: RPN, RoI heads, FPN, anchor design for small objects</td></tr>
+<tr><td>Optimisation and regularisation</td><td>AdamW, SGD with momentum, cosine schedule with warm-up, weight decay, mixed precision, BatchNorm</td></tr>
+<tr><td>Class imbalance</td><td>2:1 background ratio, inverse square-root class weights, macro F1</td></tr>
+<tr><td>Interpretability</td><td>Grad-CAM on layer3; t-SNE of embeddings</td></tr>
+<tr><td>Evaluation methodology</td><td>Held-out test, validation-only selection, seeds, nested fractions, unseen-design split</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="results" class="band"><div class="wrap">
+<div class="head"><h2>13. Results</h2><span class="slides">Slides 21 to 24</span></div>
+
+<h3>Pretraining</h3>
+<div class="scroll"><table><thead><tr><th>Encoder</th><th class="n">Final loss</th><th class="n">kNN F1, epoch 20</th><th class="n">kNN F1, epoch 60</th></tr></thead><tbody>
+<tr><td>SimCLR (PCB)</td><td class="n">4.126</td><td class="n">0.865</td><td class="n">0.924</td></tr>
+<tr><td>Template-positive (naive)</td><td class="n">4.423</td><td class="n">0.752</td><td class="n">0.775</td></tr>
+<tr class="ours"><td>Template-aware (ours)</td><td class="n">4.238</td><td class="n"><b>0.902</b></td><td class="n"><b>0.935</b></td></tr>
+</tbody></table></div>
+<figure><img src="figures/pretrain_curves.png" alt="Pretraining loss and kNN validation F1 curves" loading="lazy"><figcaption>Figure 5. Pretraining loss and kNN validation macro F1 on frozen features.</figcaption></figure>
+<p><b>Inference.</b> Template-aware SimCLR leads at every checkpoint, so the template signal speeds up learning of defect-relevant features. The naive variant stalls at 0.775. Loss values are not comparable across objectives: the template-aware loss has an extra hard-negative term, so a higher loss does not mean a worse encoder.</p>
+
+<h3>Stage A: fine-tuned patch classification, test macro F1</h3>
+<div class="scroll"><table><thead><tr><th>Initialisation</th><th class="n">2%</th><th class="n">10%</th><th class="n">25%</th><th class="n">100%</th></tr></thead><tbody>
+<tr><td>Random</td><td class="n">0.881</td><td class="n">0.962</td><td class="n">0.972</td><td class="n">0.976</td></tr>
+<tr><td>ImageNet</td><td class="n"><b>0.914</b></td><td class="n"><b>0.974</b></td><td class="n"><b>0.980</b></td><td class="n"><b>0.986</b></td></tr>
+<tr><td>SimCLR (PCB)</td><td class="n">0.905</td><td class="n">0.969</td><td class="n">0.979</td><td class="n">0.984</td></tr>
+<tr><td>Template-positive (naive)</td><td class="n">0.858</td><td class="n">0.964</td><td class="n">0.974</td><td class="n">0.980</td></tr>
+<tr class="ours"><td>Template-aware (ours)</td><td class="n"><b>0.914</b></td><td class="n">0.969</td><td class="n">0.978</td><td class="n">0.984</td></tr>
+</tbody></table></div>
+<figure><img src="figures/cls_label_efficiency.png" alt="Fine-tuned classification F1 against labelled images" loading="lazy"><figcaption>Figure 6. Fine-tuned macro F1 against labelled images, mean and seed range over three seeds.</figcaption></figure>
+<p><b>Inference.</b> With 20 labelled boards (2%), ours ties ImageNet at 0.914, above SimCLR and well above random. From 10% on, every initialisation lands within about 1.5 points: full fine-tuning hides most representation differences, which is why the linear probe matters.</p>
+<figure><img src="figures/cls_per_class.png" alt="Per-class F1 of the fine-tuned classifier" loading="lazy"><figcaption>Figure 7. Per-class F1 at the lowest and highest label fractions.</figcaption></figure>
+<figure><img src="figures/cls_confusion.png" alt="Confusion matrix of the patch classifier" loading="lazy"><figcaption>Figure 8. Confusion matrix of the patch classifier.</figcaption></figure>
+
+<h3>Linear probe: quality of the frozen features</h3>
+<div class="scroll"><table><thead><tr><th>Initialisation</th><th class="n">2%</th><th class="n">10%</th><th class="n">25%</th><th class="n">100%</th></tr></thead><tbody>
+<tr><td>Random</td><td class="n">0.539</td><td class="n">0.664</td><td class="n">0.720</td><td class="n">0.790</td></tr>
+<tr><td>ImageNet</td><td class="n">0.533</td><td class="n">0.660</td><td class="n">0.708</td><td class="n">0.764</td></tr>
+<tr><td>SimCLR (PCB)</td><td class="n">0.791</td><td class="n">0.882</td><td class="n">0.910</td><td class="n">0.935</td></tr>
+<tr><td>Template-positive (naive)</td><td class="n">0.599</td><td class="n">0.729</td><td class="n">0.777</td><td class="n">0.814</td></tr>
+<tr class="ours"><td>Template-aware (ours)</td><td class="n"><b>0.818</b></td><td class="n"><b>0.896</b></td><td class="n"><b>0.916</b></td><td class="n"><b>0.938</b></td></tr>
+</tbody></table></div>
+<figure><img src="figures/cls_linear_probe.png" alt="Linear probe F1 against labelled images" loading="lazy"><figcaption>Figure 9. Linear probe macro F1 on frozen encoders.</figcaption></figure>
+<p><b>Inference.</b> This is the cleanest test of H2. Ours is ahead of plain SimCLR at all four fractions, by 2.7, 1.4, 0.6 and 0.3 points, with the biggest gain where labels are scarcest. It beats ImageNet by about 28 points at 2%. Frozen ImageNet features are no better than a random encoder on binarised PCB patches: the domain gap is real, and PCB-specific pretraining closes it.</p>
+
+<h3>Stage B: detection, the headline result</h3>
+<div class="scroll"><table><thead><tr><th>Initialisation</th><th class="n">mAP 10%</th><th class="n">mAP 25%</th><th class="n">mAP 100%</th><th class="n">F 10%</th><th class="n">F 25%</th><th class="n">F 100%</th></tr></thead><tbody>
+<tr><td>Random</td><td class="n">0.895</td><td class="n">0.934</td><td class="n">0.956</td><td class="n">0.867</td><td class="n">0.910</td><td class="n">0.918</td></tr>
+<tr><td>ImageNet</td><td class="n">0.912</td><td class="n">0.950</td><td class="n"><b>0.973</b></td><td class="n">0.895</td><td class="n">0.923</td><td class="n"><b>0.942</b></td></tr>
+<tr><td>SimCLR (PCB)</td><td class="n">0.935</td><td class="n">0.954</td><td class="n">0.967</td><td class="n">0.894</td><td class="n">0.919</td><td class="n">0.934</td></tr>
+<tr class="ours"><td>Template-aware (ours)</td><td class="n"><b>0.939</b></td><td class="n"><b>0.960</b></td><td class="n">0.971</td><td class="n"><b>0.898</b></td><td class="n"><b>0.930</b></td><td class="n">0.940</td></tr>
+</tbody></table></div>
+<p class="note">mAP is VOC mAP@0.5. F is the DeepPCB F-score at IoU 0.33.</p>
+<figure><img src="figures/det_label_efficiency.png" alt="Detection mAP@0.5 against labelled board images" loading="lazy"><figcaption>Figure 10. Detection mAP@0.5 against labelled boards, one line per initialisation.</figcaption></figure>
+<p><b>Inference.</b> With 92 labelled boards (10%), the template-aware detector reaches 0.939, which is 2.8 points over ImageNet and 4.5 over random. With 25% it reaches 0.960, already above random init trained on all 900 boards (0.956). At 100% ImageNet edges ahead (0.973 against 0.971): the benefit of PCB pretraining is a label-efficiency benefit. COCO-style mAP@0.5:0.95 shows no gain over SimCLR (0.640 against 0.664 at 10%), so boxes are found more often but not localised more tightly. Stage B has one seed, so differences under about 1 point are noise.</p>
+</div></section>
+
+<section id="analysis" class="band"><div class="wrap">
+<div class="head"><h2>14. Analysis and interpretability</h2><span class="slides">Slides 25, 26 and 27</span></div>
+<h3>Generalisation to unseen designs, detector at 10% labels</h3>
+<div class="scroll"><table><thead><tr><th>Initialisation</th><th class="n">Seen mAP</th><th class="n">Unseen mAP</th><th class="n">Gap, points</th></tr></thead><tbody>
+<tr><td>Random</td><td class="n">0.905</td><td class="n">0.888</td><td class="n">1.7</td></tr>
+<tr><td>ImageNet</td><td class="n">0.931</td><td class="n">0.905</td><td class="n">2.6</td></tr>
+<tr><td>SimCLR (PCB)</td><td class="n">0.937</td><td class="n">0.935</td><td class="n">0.2</td></tr>
+<tr class="ours"><td>Template-aware (ours)</td><td class="n">0.939</td><td class="n">0.939</td><td class="n">−0.1</td></tr>
+</tbody></table></div>
+<p>Random and ImageNet lose 1.7 and 2.6 points on designs they never saw. Both PCB-pretrained encoders lose nothing, because pretraining on 79k unlabelled patches from every design teaches what a defect is, independent of layout.</p>
+<figure><img src="figures/det_seen_unseen.png" alt="Detection mAP on seen and unseen designs" loading="lazy"><figcaption>Figure 11. Detection mAP@0.5 on seen and unseen designs.</figcaption></figure>
+<h3>Hardest class: short</h3>
+<p>AP@0.5 for short at 10% labels: random 0.635, ImageNet 0.713, SimCLR 0.784, ours 0.800. Every other class is above 0.9. A short is a thin bridge between two tracks, and PCB-specific pretraining gives its largest gain exactly there.</p>
+<figure><img src="figures/det_per_class.png" alt="Per-class detection AP" loading="lazy"><figcaption>Figure 12. Per-class detection AP@0.5.</figcaption></figure>
+<h3>Ablation verdict</h3>
+<p>Naive template positives hurt everywhere: kNN F1 0.775, linear probe 0.814 against 0.938 for ours, and the worst fine-tuned F1 at 2% (0.858). The gain comes from routing by the difference map, not from using templates at all.</p>
+<h3>Grad-CAM and t-SNE</h3>
+<p><b>Grad-CAM</b> highlights the image regions that most increased the predicted class score, using the gradients flowing into a convolutional layer (layer3 here). <b>t-SNE</b> squashes the 512-d features into 2-D while keeping neighbours close, so you can see whether classes form separate clusters.</p>
+<figure><img src="figures/gradcam.png" alt="Grad-CAM maps per class and initialisation" loading="lazy"><figcaption>Figure 13. Grad-CAM on layer3 of classifiers fine-tuned with 10% labels. Pretrained encoders attend to the defect itself: the bridge of a short, the tip of a spur, the gap of an open. Random init spreads attention and mislabels the short as an open.</figcaption></figure>
+<figure><img src="figures/tsne.png" alt="t-SNE of frozen features for each initialisation" loading="lazy"><figcaption>Figure 14. t-SNE of frozen features with no fine-tuning. SimCLR and template-aware features form separate clusters for all six classes; ImageNet and random features mix every class into one cloud.</figcaption></figure>
+<h3>Qualitative detections and the demo</h3>
+<figure><img src="figures/det_examples.png" alt="Detections against ground truth on seen and unseen boards" loading="lazy"><figcaption>Figure 15. Red: detections with score at least 0.5. Blue: ground truth. Left a seen design, centre and right unseen designs.</figcaption></figure>
+<p>The Gradio demo has two tabs. Board inspection uploads a board, and optionally its template, and draws boxes with scores beside the difference map. Patch explanation classifies a 64 × 64 crop and shows its Grad-CAM heat map.</p>
+</div></section>
+
+<section id="conclusions" class="band"><div class="wrap">
+<div class="head"><h2>15. Conclusions and limitations</h2><span class="slides">Slide 28</span></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Hypothesis</th><th>Verdict</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>H1. PCB SimCLR beats random and closes the gap to ImageNet when labels are scarce</td><td>Confirmed</td><td>Better than random everywhere; ahead of ImageNet in detection at 10% and 25%, behind only at 100%.</td></tr>
+<tr><td>H2. Template-aware beats plain SimCLR</td><td>Confirmed for the representation</td><td>Higher kNN and linear-probe F1 at all four fractions, no seen-unseen gap. After full fine-tuning the two are within seed noise.</td></tr>
+<tr><td>H3. Naive template positives hurt</td><td>Confirmed</td><td>Below plain SimCLR on every metric: the defect must stay visible to the contrastive objective.</td></tr>
+</tbody></table></div>
+<h3>Limitations</h3>
+<ul>
+<li>Stage B uses one seed and one backbone, ResNet-18, because of the 8 GB GPU.</li>
+<li>DeepPCB images are already binarised and template-aligned. A real line needs image registration before the difference map can be used.</li>
+<li>ImageNet remains a strong initialisation when every label is available. The template-aware gain is in labels needed, unseen-design generalisation and frozen-feature quality.</li>
+</ul>
+<h3>Future work</h3>
+<p>Initialise contrastive pretraining from ImageNet weights, extend the difference-guided objective to dense pixel-level contrastive losses, add more detector seeds, and validate on raw, unaligned AOI photographs.</p>
+</div></section>
+
+<section id="code" class="band"><div class="wrap">
+<div class="head"><h2>16. Code map: where everything lives</h2><span class="slides">GitHub repository</span></div>
+<p class="lead">The repository is a small Python package plus thin scripts. Each concept above maps to one file.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>File</th><th>What it does</th></tr></thead><tbody>
+<tr><td>src/pcbssl/config.py</td><td>Paths, the seven class names, patch size 64, image size 640, ImageNet normalisation shared by every arm</td></tr>
+<tr><td>src/pcbssl/data/deeppcb.py</td><td>Parses annotation files, builds the official test split and the group-stratified validation split</td></tr>
+<tr><td>src/pcbssl/data/sampler.py</td><td>Seeded, nested, group-stratified label-fraction subsets</td></tr>
+<tr><td>src/pcbssl/data/patches.py</td><td>Difference maps by XOR and opening, patch states, the SSL triples and the labelled patches</td></tr>
+<tr><td>src/pcbssl/data/augment.py</td><td>Batched GPU augmentation with a different random setting per sample</td></tr>
+<tr><td>src/pcbssl/models/encoder.py</td><td>ResNet-18 with random, ImageNet or checkpoint weights; patch classifier head</td></tr>
+<tr><td>src/pcbssl/models/simclr.py</td><td>Projector and NT-Xent with the optional per-anchor template hard negative</td></tr>
+<tr><td>src/pcbssl/models/detector.py</td><td>Faster R-CNN with ResNet-18 FPN, small anchors, trainable BatchNorm</td></tr>
+<tr><td>src/pcbssl/engine/pretrain.py</td><td>The pretraining loop traced in chapter 8, checkpointed every epoch so it can resume</td></tr>
+<tr><td>src/pcbssl/engine/classify.py</td><td>Stage A fine-tuning and the linear probe</td></tr>
+<tr><td>src/pcbssl/engine/detect.py</td><td>Stage B training and evaluation</td></tr>
+<tr><td>src/pcbssl/eval/metrics.py</td><td>Macro F1, VOC AP, mAP@0.5, mAP@0.5:0.95, DeepPCB F-score</td></tr>
+<tr><td>src/pcbssl/eval/gradcam.py</td><td>Grad-CAM heat maps</td></tr>
+<tr><td>scripts/run_experiments.py</td><td>Runs the whole grid; skips any run whose metrics file exists, so it can be stopped and restarted</td></tr>
+<tr><td>scripts/make_report.py</td><td>Builds every table, figure and RESULTS.md from the run folders</td></tr>
+<tr><td>app/demo.py</td><td>Gradio demo: board detection with the difference map, patch classification with Grad-CAM</td></tr>
+<tr><td>tests/test_core.py</td><td>Unit tests for annotation parsing, nested sampling, box transforms, NT-Xent and metrics</td></tr>
+</tbody></table></div>
+<h3>Reproducing everything</h3>
+<div class="eq">python scripts/prepare_data.py --download<br>python scripts/run_experiments.py<br>python scripts/make_report.py<br>python app/demo.py</div>
+<p>Add <b>--quick</b> to run_experiments for a five-minute smoke version of the whole pipeline, or <b>--stage</b> to run one stage. Model weights are not on GitHub because they are too large; the metrics of every run are.</p>
+</div></section>
+
+<section id="viva" class="band"><div class="wrap">
+<div class="head"><h2>17. Likely viva questions</h2></div>
+<details><summary>What is self-supervised learning, and why use it here?</summary><p>It trains a network on a task built from the data itself, with no human labels. Here labels are the scarce resource while board images are plentiful, so learning features from unlabelled patches first means far fewer labelled boards are needed later.</p></details>
+<details><summary>What exactly is new in your method?</summary><p>Using the aligned defect-free template inside the contrastive loss, routed by a label-free difference map: a positive view for clean patches and a per-anchor hard negative for differing patches. Plain SimCLR ignores the template, and the naive use of it as a positive is shown to be harmful.</p></details>
+<details><summary>Why is the template a hard negative rather than a positive for defective patches?</summary><p>The template is identical to the anchor except for the defect. Calling it a positive would teach the encoder that a defective and a clean patch are the same, making it defect-blind. As a negative, the only way to push it away is to encode the defect.</p></details>
+<details><summary>Why is the template not needed at inference time?</summary><p>It is used only to shape pretraining. The trained detector takes just the tested image, so deployment does not depend on perfect alignment.</p></details>
+<details><summary>What does temperature do in NT-Xent?</summary><p>Dividing similarities by τ = 0.2 sharpens the softmax, so the most confusable negatives dominate the gradient. Too small becomes unstable; too large flattens the loss.</p></details>
+<details><summary>Why compare a linear probe and fine-tuning?</summary><p>The linear probe freezes the encoder and measures representation quality directly. Fine-tuning measures the final task score, but plentiful labels can repair a weak start and hide differences.</p></details>
+<details><summary>Why did ImageNet win at 100% labels?</summary><p>With 900 labelled boards the supervised signal overwrites most pretraining, and ImageNet brings richer mid-level features learned from 1.2M natural images. The PCB-pretrained benefit is label efficiency.</p></details>
+<details><summary>Why are anchors reduced to 16 to 256 px?</summary><p>Defects are small: median 35 px, 95th percentile 68 px. Default anchors of 32 to 512 miss the smallest scale and waste the largest.</p></details>
+<details><summary>How did you keep the comparison fair?</summary><p>Same architecture, normalisation, augmentation, schedule and seeds for every arm; nested label fractions; validation-only model selection; the test set read once per run.</p></details>
+<details><summary>What is morphological opening?</summary><p>Erosion followed by dilation with a k × k square. It removes white regions thinner than k pixels, such as misalignment outlines, while thicker regions return to their original shape.</p></details>
+<details><summary>What is mAP@0.5?</summary><p>For each class, area under the precision-recall curve where a detection counts as correct if its IoU with a ground-truth box is at least 0.5; then the mean over the six classes.</p></details>
+<details><summary>What are the main limitations?</summary><p>One detector seed and one backbone, already-aligned binarised images, and no gain in tight-box localisation over plain SimCLR.</p></details>
+<details><summary>Why not just subtract the template and threshold it as the detector?</summary><p>Classic reference comparison is brittle: any misalignment or binarisation noise creates false alarms, and it cannot say which defect type it found. The learned detector classifies the defect and needs no template at inference.</p></details>
+<details><summary>Why is the projector thrown away after pretraining?</summary><p>The contrastive loss forces the projector's output to ignore anything that differs between augmentations, which can include useful detail. The layer underneath keeps richer information, so features transfer better from the encoder.</p></details>
+<details><summary>Why a batch size of 512?</summary><p>In SimCLR the negatives come from the batch, so a bigger batch gives more and harder negatives. 512 patches of 64 × 64 in fp16 is the most an 8 GB GPU can hold.</p></details>
+<details><summary>Why are label fractions taken per image and nested?</summary><p>Labelling cost is paid per board, so fractions count boards. Nesting means the 10% boards are inside the 25% set, so a curve across fractions reflects added labels, not a different random draw.</p></details>
+<details><summary>Why three seeds for Stage A but one for Stage B?</summary><p>Each detector takes far longer to train, and the GPU budget allowed 12 detectors. The page reports Stage B differences under about one point as noise for that reason.</p></details>
+<details><summary>Why does the naive template-positive variant fail?</summary><p>For defective patches it pulls "with defect" and "without defect" together, which teaches the encoder to discard exactly the pixels that make a defect. Its linear probe is 0.814 against 0.938 for ours.</p></details>
+<details><summary>Why did the template-aware loss end higher than plain SimCLR's?</summary><p>Its denominator has an extra hard-negative term that is deliberately hard to beat, so the numbers are not comparable. Feature quality, measured by the kNN monitor and linear probe, is what matters, and there ours is better.</p></details>
+<details><summary>What is the hard gap and what did it show?</summary><p>The positive similarity minus the similarity to the template negative. It rose from 0.137 to 0.521, proving the encoder learned to separate a defective patch from its own clean template.</p></details>
+<details><summary>Why use macro F1 instead of accuracy?</summary><p>Two thirds of the patches are background. A model that always said background would score high accuracy but zero on defects. Macro F1 averages over classes, so every defect type counts equally.</p></details>
+<details><summary>What does Grad-CAM show about your model?</summary><p>Pretrained classifiers focus on the defect itself, such as the bridge of a short or the tip of a spur. The random-init classifier spreads attention and mislabels a short as an open.</p></details>
+<details><summary>Why is short the hardest class?</summary><p>A short is a thin bridge between two tracks, easy to confuse with normal close spacing. At 10% labels its AP is 0.635 for random and 0.800 for ours, the largest gain of any class.</p></details>
+<details><summary>How would you deploy this in a real factory?</summary><p>Register each photo to its template first, then use the difference map only to build pretraining data from the line's own unlabelled images. Label a small set of boards, fine-tune the detector, and run the detector on each photo alone.</p></details>
+<details><summary>What would you try next?</summary><p>Start contrastive pretraining from ImageNet weights, apply the template signal at pixel level with a dense contrastive loss, add detector seeds, try larger backbones, and test on raw, unaligned photos.</p></details>
+</div></section>
+
+<section id="glossary" class="band"><div class="wrap">
+<div class="head"><h2>18. Glossary</h2></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Term</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>AOI</td><td>Automated optical inspection: cameras that photograph every board on a production line</td></tr>
+<tr><td>Anchor</td><td>A reference box at a fixed size and shape that the detector adjusts to fit an object</td></tr>
+<tr><td>AP, mAP</td><td>Average precision for one class; mean of AP over all classes</td></tr>
+<tr><td>Augmentation</td><td>Random transformations that create new training views of an image</td></tr>
+<tr><td>Backbone</td><td>The feature-extracting part of a detector; here ResNet-18</td></tr>
+<tr><td>BatchNorm</td><td>Normalises layer outputs over a batch to stabilise training</td></tr>
+<tr><td>Contrastive learning</td><td>Learning by pulling matching views together and pushing others apart</td></tr>
+<tr><td>Cosine schedule</td><td>Learning rate that falls along half a cosine curve to zero</td></tr>
+<tr><td>Cross-entropy</td><td>−log of the probability given to the correct answer</td></tr>
+<tr><td>Dihedral transforms</td><td>The 8 combinations of 90° rotations and flips of a square</td></tr>
+<tr><td>Dilation, erosion, opening</td><td>Grow white regions; shrink them; shrink then grow, which deletes thin regions</td></tr>
+<tr><td>Encoder</td><td>The network that turns an image into a feature vector</td></tr>
+<tr><td>Fine-tuning</td><td>Training a pretrained network further on the target task</td></tr>
+<tr><td>FPN</td><td>Feature Pyramid Network: multi-scale feature maps for objects of different sizes</td></tr>
+<tr><td>fp16, GradScaler</td><td>16-bit arithmetic for speed; loss scaling that keeps small gradients from vanishing</td></tr>
+<tr><td>Grad-CAM</td><td>Heat map of the pixels that most raised a class score</td></tr>
+<tr><td>Hard negative</td><td>A negative example that looks very similar to the anchor</td></tr>
+<tr><td>IoU</td><td>Intersection over Union of two boxes</td></tr>
+<tr><td>kNN monitor</td><td>Nearest-neighbour classification on frozen features, used only to watch pretraining</td></tr>
+<tr><td>Label efficiency</td><td>Accuracy achieved per labelled example</td></tr>
+<tr><td>Linear probe</td><td>Training only a linear layer on a frozen encoder to measure feature quality</td></tr>
+<tr><td>Macro F1</td><td>F1 averaged equally over classes</td></tr>
+<tr><td>NMS</td><td>Non-maximum suppression: removes duplicate overlapping detections</td></tr>
+<tr><td>NT-Xent</td><td>Normalised temperature-scaled cross-entropy, the SimCLR loss</td></tr>
+<tr><td>Projector</td><td>Small MLP after the encoder used only during contrastive training</td></tr>
+<tr><td>Residual connection</td><td>A shortcut that adds a block's input to its output</td></tr>
+<tr><td>RoIAlign</td><td>Resamples each proposal region to a fixed grid for the box head</td></tr>
+<tr><td>RPN</td><td>Region Proposal Network: scores anchors and proposes candidate boxes</td></tr>
+<tr><td>Self-supervised learning</td><td>Learning from a task built from unlabelled data itself</td></tr>
+<tr><td>Temperature τ</td><td>Divisor of similarities in the softmax; smaller makes it sharper</td></tr>
+<tr><td>Template</td><td>Defect-free reference image of the same board design, pixel aligned</td></tr>
+<tr><td>t-SNE</td><td>Method that maps high-dimensional features to 2-D, keeping neighbours close</td></tr>
+<tr><td>Transfer learning</td><td>Reusing weights learned on one task as the start for another</td></tr>
+<tr><td>Weight decay</td><td>Shrinks weights slightly each step to reduce overfitting</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="refs" class="band"><div class="wrap">
+<div class="head"><h2>19. References</h2><span class="slides">Slides 29 and 30</span></div>
+<div class="scroll"><table class="stack"><thead><tr><th>Reference</th><th>What this project uses from it</th></tr></thead><tbody>
+<tr><td>Tang, He, Huang, Yang. Online PCB Defect Detector on a New PCB Defect Dataset. arXiv:1902.06197, 2019</td><td>DeepPCB dataset, template pairs, F-score at IoU 0.33 protocol</td></tr>
+<tr><td>Chen, Kornblith, Norouzi, Hinton. SimCLR. ICML 2020</td><td>Two-view contrastive pretraining, NT-Xent, projector head</td></tr>
+<tr><td>Robinson, Chuang, Sra, Jegelka. Contrastive Learning with Hard Negative Samples. ICLR 2021</td><td>Motivation for per-anchor hard negatives</td></tr>
+<tr><td>He, Fan, Wu, Xie, Girshick. MoCo. CVPR 2020</td><td>Context on contrastive design and transfer to detection</td></tr>
+<tr><td>Ren, He, Girshick, Sun. Faster R-CNN. NeurIPS 2015</td><td>Two-stage detector with RPN used in Stage B</td></tr>
+<tr><td>Lin et al. Feature Pyramid Networks. CVPR 2017</td><td>Multi-scale features for small defects</td></tr>
+<tr><td>He, Zhang, Ren, Sun. Deep Residual Learning. CVPR 2016</td><td>ResNet-18 encoder shared by every arm</td></tr>
+<tr><td>Selvaraju et al. Grad-CAM. ICCV 2017</td><td>Interpretability of the patch classifier</td></tr>
+<tr><td>Ding, Dai, Li, Liu. TDD-Net. CAAI Trans. Intell. Technol., 2019</td><td>Small-anchor design for PCB defects</td></tr>
+</tbody></table></div>
+<p>Code: <a href="https://github.com/divyaprakashcs23-hash/pcb-template-aware-ssl">github.com/divyaprakashcs23-hash/pcb-template-aware-ssl</a></p>
+</div></section>
+</main>
+<footer>All numbers come from the project's own runs on the official 500-image DeepPCB test split.</footer>
+
+<script>
+{
+const W=20,H=12;
+const xor=Array.from({length:H},()=>Array(W).fill(0));
+const set=(x0,y0,w,h)=>{for(let y=y0;y<y0+h;y++)for(let x=x0;x<x0+w;x++)xor[y][x]=1};
+set(1,1,18,1);
+set(2,4,3,6);
+set(11,5,6,5);
+const erode=(m,k)=>{const r=k>>1;return m.map((row,y)=>row.map((_,x)=>{for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const yy=y+dy,xx=x+dx;if(yy<0||yy>=H||xx<0||xx>=W||!m[yy][xx])return 0}return 1}))};
+const dilate=(m,k)=>{const r=k>>1;return m.map((row,y)=>row.map((_,x)=>{for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<H&&xx>=0&&xx<W&&m[yy][xx])return 1}return 0}))};
+const grid=document.getElementById('grid'),out=document.getElementById('out');
+grid.style.gridTemplateColumns=`repeat(${W},minmax(0,1fr))`;
+grid.innerHTML=Array(W*H).fill('<i></i>').join('');
+const cells=grid.querySelectorAll('i');
+const region=(m,x0,y0,w,h)=>{let n=0;for(let y=y0;y<y0+h;y++)for(let x=x0;x<x0+w;x++)n+=m[y][x];return n};
+const show=k=>{
+  const m=k?dilate(erode(xor,k),k):xor;
+  m.flat().forEach((v,i)=>cells[i].classList.toggle('on',!!v));
+  const line=region(m,0,0,W,3),spur=region(m,0,3,8,9),blob=region(m,9,3,11,9);
+  const msg={0:'Raw XOR: the noise line, the spur and the blob are all present.',3:'Loose map: the 1-pixel noise line is gone, the 3-pixel spur and the blob survive.',5:'Strict map: only the thick blob survives; the spur is too thin for a 5 × 5 window.'}[k];
+  out.innerHTML=`${msg}<br>Noise line pixels <b>${line}</b> · spur pixels <b>${spur}</b> · blob pixels <b>${blob}</b>`;
+};
+document.querySelectorAll('.btns button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.btns button').forEach(o=>o.setAttribute('aria-pressed',o===b?'true':'false'));
+  show(+b.dataset.k);
+}));
+show(0);
+}
+</script>
+</body>
+</html>
